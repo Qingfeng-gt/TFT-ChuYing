@@ -9,7 +9,7 @@ import path from "path";
 import fs from "fs-extra";
 import sharp from "sharp";
 import {logger} from "../../utils/Logger";
-import {IdentifiedEquip, EquipCategory, EQUIP_CATEGORY_PRIORITY, LootOrb, LootOrbType} from "../types";
+import {IdentifiedEquip, EQUIP_CATEGORY_PRIORITY, LootOrb, LootOrbType} from "../types";
 import { getCurrentEquipData } from "../../TFTInfo/SeasonRegistry";
 import {templateLoader} from "./TemplateLoader";
 

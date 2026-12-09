@@ -922,6 +922,7 @@ export const HomePage = () => {
             cleanupConnect();
             cleanupDisconnect();
         };
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchSummonerInfo 每次渲染都会重建，加入依赖会导致反复订阅
     }, []);
 
     // 从别的页面切回来时，静默同步在别处可能变化的状态（页面没有卸载，不会重新走上面的初始化）
@@ -956,7 +957,7 @@ export const HomePage = () => {
             }
         };
         syncState();
-    }, [isPageActive]);
+    }, [isPageActive, tftMode]);
 
     // 订阅统计数据变化 + 运行时长计时器
     useEffect(() => {

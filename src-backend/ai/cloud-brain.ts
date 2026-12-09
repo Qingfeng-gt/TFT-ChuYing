@@ -86,6 +86,7 @@ export async function requestAugmentChoice(
             throw new Error('平台要求刷新的海克斯槽位没有剩余次数');
         }
         const reason = typeof raw.reason === 'string'
+            // eslint-disable-next-line no-control-regex -- 清理模型返回文本里的控制字符
             ? raw.reason.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120)
             : '';
         return {action: raw.action, slot: raw.slot, reason: reason || '云端选择'};
@@ -103,6 +104,7 @@ export function readCloudSettings(raw: unknown): CloudSettings {
         throw new Error('AI 平台或模型设置无效');
     }
     const model = raw.model.trim();
+    // eslint-disable-next-line no-control-regex -- 校验模型 ID 是否包含控制字符
     if (!model || model.length > 160 || /[\s\u0000-\u001f\u007f]/.test(model)) throw new Error('请输入有效模型 ID');
     if (raw.platform === 'deepseek') return {...DEEPSEEK_DEFAULTS, model};
     if (typeof raw.baseUrl !== 'string' || raw.baseUrl.length > 400) throw new Error('请输入有效的 API Base URL');
@@ -210,6 +212,7 @@ export function readCloudPlan(raw: unknown, observation: CloudObservation): Clou
     if (!bounded(maxRolls, 0, 8)) throw new Error('云端策略的搜牌次数（maxRolls）须为 0–8 的整数');
     if (maxRolls > 0 && rollGoldFloor === null) throw new Error('云端策略安排了搜牌，但未给出搜牌留金');
     const reason = typeof raw.reason === 'string' && raw.reason.length <= 240
+        // eslint-disable-next-line no-control-regex -- 清理模型返回文本里的控制字符
         ? raw.reason.replace(/[\u0000-\u001f\u007f]/g, ' ').trim() : '';
     if (!reason) throw new Error('云端策略的理由（reason）缺失或格式无效');
     const units = knownUnits(observation);

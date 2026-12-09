@@ -127,6 +127,7 @@ export const StartButton = ({variant, icon: Icon, label, onClick}: StartButtonPr
             rendererRef.current = null;
         };
         // 状态变化由下面的 effect 通知 renderer，不需要重建
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- renderer 只需创建一次，variant 变化由下一个 effect 同步
     }, []);
 
     useEffect(() => {

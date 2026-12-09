@@ -367,7 +367,6 @@ export class HexService {
         try {
             signal.throwIfAborted();
 
-            // eslint-disable-next-line no-constant-condition
             while (true) {
                 signal.throwIfAborted();
 

@@ -493,7 +493,7 @@ class TftOperator {
                 const png = await screenCapture.captureGameRegionAsPng(region, true, {threshold: 160});
                 const raw = await ocrService.recognize(png, OcrWorkerType.AUGMENT);
                 // 只保留中文/字母/数字/间隔点，去掉背景装饰带出来的符号
-                name = raw.replace(/[^一-龥A-Za-z0-9·\-]/g, '').slice(0, 20);
+                name = raw.replace(/[^一-龥A-Za-z0-9·-]/g, '').slice(0, 20);
                 logger.debug(`[TftOperator] 海克斯槽位 ${slot} OCR: "${raw.trim()}" -> "${name}"`);
             } catch (error) {
                 logger.warn(`[TftOperator] 海克斯槽位 ${slot} 名称识别失败: ${error instanceof Error ? error.message : error}`);
@@ -2166,7 +2166,7 @@ class TftOperator {
         type: "shop" | "bench" | "board",
         slot: string | number,
         recognizedName: string | null,
-        imageBuffer: Buffer
+        _imageBuffer: Buffer
     ): void {
         if (recognizedName === "empty") {
             logger.debug(`[${type}槽位 ${slot}] 识别为空槽位`);

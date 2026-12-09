@@ -332,7 +332,7 @@ export class StrategyService {
             return;
         }
 
-        const {type, stageText, stage, round, isNewStage} = event;
+        const {type, stage, round} = event;
 
         // 每个回合重新获取云端计划；没有新计划时按本地规则执行（避免沿用上一回合的升级/搜牌参数）
         if (this.cloud) this.cloudPlan = null;
@@ -2858,7 +2858,7 @@ export class StrategyService {
         const snapshot = gameStateManager.getSnapshotSync();
         if (!snapshot) return;
 
-        let {level, currentXp, totalXp, gold} = snapshot;
+        const {level, currentXp, totalXp, gold} = snapshot;
 
         // 已达最大等级 (10 为上限)
         if (level >= 10 || totalXp <= 0) return;

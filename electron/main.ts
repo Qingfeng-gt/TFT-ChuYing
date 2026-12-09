@@ -1,6 +1,6 @@
 // 改名后的旧配置迁移必须最先执行（早于任何 electron-store 实例化）
 import './user-data-migration.ts';
-import {app, BrowserWindow, ipcMain, shell, net, dialog} from 'electron'
+import {app, BrowserWindow, ipcMain, shell, net, dialog, screen} from 'electron'
 import { registerAiIpc } from './ai-ipc';
 import 'source-map-support/register';
 import path from "path";
@@ -74,7 +74,7 @@ function checkNativeModules(): { success: boolean; failedModules: string[] } {
 // 正常模块导入（在原生模块检查后进行）
 // ============================================================================
 import LCUConnector from "../src-backend/lcu/utils/LcuConnector.ts";
-import LCUManager, { LcuEventUri, LCUWebSocketMessage } from "../src-backend/lcu/LCUManager.ts";
+import LCUManager, { LCUWebSocketMessage } from "../src-backend/lcu/LCUManager.ts";
 import GameConfigHelper from "../src-backend/utils/GameConfigHelper.ts";
 import {IpcChannel} from "./protocol.ts";
 import {logger} from "../src-backend/utils/Logger.ts";
@@ -319,8 +319,7 @@ function createOverlayWindow(gameWindowInfo: { left: number; top: number; width:
     }
 
     // 获取 DPI 缩放因子（物理像素 → 逻辑像素的转换）
-    const { screen: electronScreen } = require('electron');
-    const primaryDisplay = electronScreen.getPrimaryDisplay();
+    const primaryDisplay = screen.getPrimaryDisplay();
     const scaleFactor = primaryDisplay.scaleFactor;
 
     // 物理像素转逻辑像素
@@ -769,13 +768,13 @@ function registerHandler() {
         }
     });
     //  游戏设置备份
-    ipcMain.handle(IpcChannel.CONFIG_BACKUP, async (event) => GameConfigHelper.backup())
-    ipcMain.handle(IpcChannel.CONFIG_RESTORE, async (event) => GameConfigHelper.restore())
+    ipcMain.handle(IpcChannel.CONFIG_BACKUP, async (_event) => GameConfigHelper.backup())
+    ipcMain.handle(IpcChannel.CONFIG_RESTORE, async (_event) => GameConfigHelper.restore())
     //  海克斯核心科技
     ipcMain.handle(IpcChannel.HEX_START, async (_event, options?: {brain?: 'legacy' | 'ai'}) =>
         aiLab?.active ? false : hexService.start(options))
-    ipcMain.handle(IpcChannel.HEX_STOP, async (event) => hexService.stop())
-    ipcMain.handle(IpcChannel.HEX_GET_STATUS, async (event) => hexService.isRunning)
+    ipcMain.handle(IpcChannel.HEX_STOP, async (_event) => hexService.stop())
+    ipcMain.handle(IpcChannel.HEX_GET_STATUS, async (_event) => hexService.isRunning)
     //  TFT相关操作
     /** 调试面板选的是不是发条鸟模式，null 表示没选过，跟随主页的模式 */
     let debugClockwork: boolean | null = null;
@@ -814,20 +813,20 @@ function registerHandler() {
         }
     };
     ipcMain.handle(IpcChannel.TFT_BUY_AT_SLOT, async (event, slot: number) => withTftWindow(() => tftOperator.buyAtSlot(slot)))
-    ipcMain.handle(IpcChannel.TFT_GET_SHOP_INFO, async (event) => withTftWindow(() => tftOperator.getShopInfo()))
-    ipcMain.handle(IpcChannel.TFT_GET_EQUIP_INFO, async (event) => withTftWindow(() => tftOperator.getEquipInfo()))
-    ipcMain.handle(IpcChannel.TFT_GET_BENCH_INFO, async (event) => withTftWindow(() => tftOperator.getBenchInfo()))
-    ipcMain.handle(IpcChannel.TFT_GET_FIGHT_BOARD_INFO, async (event) => withTftWindow(() => tftOperator.getFightBoardInfo()))
+    ipcMain.handle(IpcChannel.TFT_GET_SHOP_INFO, async (_event) => withTftWindow(() => tftOperator.getShopInfo()))
+    ipcMain.handle(IpcChannel.TFT_GET_EQUIP_INFO, async (_event) => withTftWindow(() => tftOperator.getEquipInfo()))
+    ipcMain.handle(IpcChannel.TFT_GET_BENCH_INFO, async (_event) => withTftWindow(() => tftOperator.getBenchInfo()))
+    ipcMain.handle(IpcChannel.TFT_GET_FIGHT_BOARD_INFO, async (_event) => withTftWindow(() => tftOperator.getFightBoardInfo()))
     ipcMain.handle(IpcChannel.TFT_SURRENDER, async () => withTftWindow(() => tftOperator.surrender()))
     ipcMain.handle(IpcChannel.TFT_EQUIP_RANDOM_FOR_DEBUG, async () => withTftWindow(() => tftOperator.equipRandomForDebug()))
-    ipcMain.handle(IpcChannel.TFT_GET_LEVEL_INFO, async (event) => withTftWindow(() => tftOperator.getLevelInfo()))
-    ipcMain.handle(IpcChannel.TFT_GET_COIN_COUNT, async (event) => withTftWindow(() => tftOperator.getCoinCount()))
-    ipcMain.handle(IpcChannel.TFT_GET_LOOT_ORBS, async (event) => withTftWindow(() => tftOperator.getLootOrbs()))
-    ipcMain.handle(IpcChannel.TFT_GET_STAGE_INFO, async (event) => withTftWindow(() => tftOperator.getGameStage()))
-    ipcMain.handle(IpcChannel.TFT_SAVE_STAGE_SNAPSHOTS, async (event) => withTftWindow(() => tftOperator.saveStageSnapshots()))
-    ipcMain.handle(IpcChannel.TFT_TEST_SAVE_BENCH_SLOT_SNAPSHOT, async (event) => withTftWindow(() => tftOperator.saveBenchSlotSnapshots()))
-    ipcMain.handle(IpcChannel.TFT_TEST_SAVE_FIGHT_BOARD_SLOT_SNAPSHOT, async (event) => withTftWindow(() => tftOperator.saveFightBoardSlotSnapshots()))
-    ipcMain.handle(IpcChannel.TFT_TEST_SAVE_QUIT_BUTTON_SNAPSHOT, async (event) => withTftWindow(() => tftOperator.saveQuitButtonSnapshot()))
+    ipcMain.handle(IpcChannel.TFT_GET_LEVEL_INFO, async (_event) => withTftWindow(() => tftOperator.getLevelInfo()))
+    ipcMain.handle(IpcChannel.TFT_GET_COIN_COUNT, async (_event) => withTftWindow(() => tftOperator.getCoinCount()))
+    ipcMain.handle(IpcChannel.TFT_GET_LOOT_ORBS, async (_event) => withTftWindow(() => tftOperator.getLootOrbs()))
+    ipcMain.handle(IpcChannel.TFT_GET_STAGE_INFO, async (_event) => withTftWindow(() => tftOperator.getGameStage()))
+    ipcMain.handle(IpcChannel.TFT_SAVE_STAGE_SNAPSHOTS, async (_event) => withTftWindow(() => tftOperator.saveStageSnapshots()))
+    ipcMain.handle(IpcChannel.TFT_TEST_SAVE_BENCH_SLOT_SNAPSHOT, async (_event) => withTftWindow(() => tftOperator.saveBenchSlotSnapshots()))
+    ipcMain.handle(IpcChannel.TFT_TEST_SAVE_FIGHT_BOARD_SLOT_SNAPSHOT, async (_event) => withTftWindow(() => tftOperator.saveFightBoardSlotSnapshots()))
+    ipcMain.handle(IpcChannel.TFT_TEST_SAVE_QUIT_BUTTON_SNAPSHOT, async (_event) => withTftWindow(() => tftOperator.saveQuitButtonSnapshot()))
     ipcMain.handle(IpcChannel.TFT_GET_AUGMENT_OPTIONS, async () => withTftWindow(() => tftOperator.getAugmentOptions()))
     ipcMain.handle(IpcChannel.TFT_REFRESH_AUGMENT_SLOT, async (_event, slot: number) => withTftWindow(() => tftOperator.refreshAugmentSlot(slot)))
     ipcMain.handle(IpcChannel.TFT_SELECT_AUGMENT_SLOT, async (_event, slot: number) => withTftWindow(() => tftOperator.selectAugmentSlot(slot)))

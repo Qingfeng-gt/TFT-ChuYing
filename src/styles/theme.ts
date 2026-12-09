@@ -64,7 +64,7 @@ const hextechPalette = {
         5: 'rgb(235, 156, 0)',
         7: 'rgb(219, 255, 195)',
         default: '#5B5A56',
-    }
+    } as Record<number | 'default', string>
 };
 
 // 喵~ 设计规范（间距、字号、圆角、侧边栏尺寸）

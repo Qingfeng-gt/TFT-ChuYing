@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components -- 本文件同时导出 Provider、hook 和展示用常量，拆分会增加无谓的跨文件耦合 */
 import {createContext, useContext, useEffect, useRef, useState, type ReactNode} from 'react';
 import {DEFAULT_AI_OPTIONS, type AiOptions, type AiPath, type AiSelections, type AiSessionState} from '../../src-backend/ai/types';
 import {DEEPSEEK_DEFAULTS, type CloudDraft, type CloudProfile} from '../../src-backend/ai/cloud-types';
