@@ -55,14 +55,18 @@ jobs:
       # 3. 安装依赖
       - name: Install dependencies
         run: npm ci
-      
-      # 4. 打包 Electron 应用
+
+      # 4. 代码规范检查
+      - name: Lint
+        run: npm run lint
+
+      # 5. 打包 Electron 应用
       - name: Build Electron app for ${{ matrix.platform }}
         run: ${{ matrix.build_cmd }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       
-      # 5. 上传构建产物
+      # 6. 上传构建产物
       - name: Upload ${{ matrix.platform }} artifacts
         uses: actions/upload-artifact@v4
         with:
