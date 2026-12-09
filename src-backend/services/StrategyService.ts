@@ -55,7 +55,7 @@ import {LineupConfig, StageConfig, ChampionConfig, AugmentRecommendation} from "
 // 羁绊/装备/棋子数据都通过上面 SeasonRegistry 的 getXxx 函数获取，
 // 这里不再直接 import 具体赛季常量（避免赛季硬编码扩散）
 import {UNSELLABLE_BOARD_UNITS} from "../TFTInfo/chess";
-import {mouseController, MouseButtonType, BenchUnit, BenchLocation, BoardUnit, BoardLocation} from "../tft";
+import {mouseController, MouseButtonType, BenchUnit, BenchLocation, BoardUnit, BoardLocation, LootOrb} from "../tft";
 import {sleep} from "../utils/HelperTools";
 import type {CloudAugmentChoice, CloudObservation, CloudPlan, CloudUnit} from '../ai/cloud-types';
 import {takeoverState} from '../ai/takeover-state';
@@ -94,6 +94,23 @@ interface LineupMatchResult {
     score: number;
     /** 匹配到的棋子名称列表 */
     matchedChampions: string[];
+}
+
+/**
+ * 容错评估结果
+ * @description “容错”指还能承受几次失败而不被淘汰；没有容错时应放弃利息、放手一搏。
+ */
+interface SurvivalRisk {
+    /** 是否已经没有了继续贪经济的空间 */
+    desperate: boolean;
+    /** 便于日志排查的原因 */
+    reason: string;
+    /** 当前血量，未知为 null */
+    hp: number | null;
+    /** 当前排名（1 为第一名），未知为 null */
+    rank: number | null;
+    /** 按当前阶段伤害估算还能承受的失败次数，血量未知时为 null */
+    tolerance: number | null;
 }
 
 /**
@@ -139,6 +156,38 @@ const LOSS_STREAK_ROLL_PLANS = [
     { probability: 0.3, floor: 30, description: "多 D 一些" },
     { probability: 0.1, floor: 10, description: "大幅 D 牌" },
 ];
+
+// ============================================================
+// 容错（还能承受几次失败）阈值
+// ============================================================
+// 血量低到淘汰线附近，或者按当前阶段的伤害估算只能再输 1~2 局时，
+// 再留着 50 利息已经没有意义：本回合把搜牌/升级的留金压到 0，放手一搏。
+
+/** 再输一局基本就淘汰的血量 */
+const LAST_STAND_HP = 15;
+
+/** 后期血量低于这个值视为没有容错（前中期伤害低，不能只看血量） */
+const DESPERATE_HP = 30;
+
+/** 8 人局里排名倒数到这个名次，且血量不健康时也视为没有容错 */
+const DESPERATE_RANK = 7;
+
+/** 没有容错时，只为“离升级很近”的等级补经验，剩余金币留给搜牌 */
+const DESPERATE_LEVEL_XP = 20;
+
+/** 判定法球是否还是同一个球的位置容差（参考坐标像素） */
+const LOOT_ORB_MATCH_RADIUS = 28;
+
+/**
+ * 估算某个阶段一次失败大约掉多少血
+ * @description TFT 的失败伤害随阶段上升；这里取保守值，用于估算还能承受几次失败。
+ */
+function estimateDamagePerLoss(stage: number): number {
+    if (stage >= 6) return 15;
+    if (stage >= 5) return 12;
+    if (stage >= 4) return 10;
+    return 8;
+}
 
 /**
  * 策略服务类 (单例)
@@ -1510,24 +1559,24 @@ export class StrategyService {
      * 1. 检测场上所有战利品球的位置
      * 2. 按 X 坐标从左到右排序（小小英雄默认在左下角，从左往右是最短路径）
      * 3. 依次移动小小英雄到战利品球位置拾取
+     * 4. 每次点击后重新截图确认法球是否真的消失；还在就改点球心重试
+     * 5. 一轮结束后重新扫描，把仍然留在场上的法球再捡一遍（重拾机制）
      *
      * 中断策略：
      * - 记录调用时的战斗状态（isFighting）
      * - 每次拾取前检查状态是否变化
      * - 状态变化时立即停止（无论是战斗→非战斗，还是非战斗→战斗）
      *
-     * @returns 是否成功拾取了至少一个法球（用于判断是否需要重新执行装备策略）
+     * @returns 是否确认拾取了至少一个法球（用于判断是否需要重新执行装备策略）
      */
     private async pickUpLootOrbs(): Promise<boolean> {
-        const sleepTime = 2500; //  每次点击之间的间隔时间
-
         // 记录调用时的战斗状态，用于检测状态变化
         const initialFightingState = this.isFighting();
 
         logger.info(`[StrategyService] 开始检测战利品球... (当前战斗状态: ${initialFightingState})`);
 
         // 1. 检测场上的战利品球
-        const lootOrbs = await tftOperator.getLootOrbs();
+        let lootOrbs = await tftOperator.getLootOrbs();
 
         if (lootOrbs.length === 0) {
             logger.info("[StrategyService] 未检测到战利品球");
@@ -1541,56 +1590,139 @@ export class StrategyService {
         await sleep(600);
         let playerPosition = {...littleLegendDefaultPoint};
 
-        // 2. 按 X 坐标从左到右排序（最短路径：小小英雄默认在左下角）
-        const sortedOrbs = [...lootOrbs].sort((a, b) => a.x - b.x);
+        let pickedCount = 0;  // 记录“确认被捡起”的数量
 
-        // 3. 依次拾取战利品球
-        let pickedCount = 0;  // 记录成功拾取的数量
-
-        for (const orb of sortedOrbs) {
-            // 检查战斗状态是否发生变化
-            // 无论是 战斗→非战斗 还是 非战斗→战斗，状态变了就停止拾取
-            const currentFightingState = this.isFighting();
-            if (currentFightingState !== initialFightingState) {
-                logger.info(
-                    `[StrategyService] 战斗状态变化 (${initialFightingState} → ${currentFightingState})，停止拾取`
-                );
-                break;
+        // 最多两轮：第一轮按从左到右的顺序捡；第二轮对仍然检测得到的球重试。
+        // PVE 战斗由上层循环反复调用本方法，规划阶段的兜底调用也能在第二轮补捡。
+        for (let pass = 0; pass < 2 && lootOrbs.length > 0; pass++) {
+            if (pass > 0) {
+                logger.info(`[StrategyService] 第 ${pass + 1} 轮拾取：重新扫描场上剩余的法球...`);
             }
 
-            logger.info(`[StrategyService] 正在拾取 ${orb.type} 战利品球，位置: (${orb.x}, ${orb.y}), 等待 ${sleepTime}ms`);
+            // 按 X 坐标从左到右排序（最短路径：小小英雄默认在左下角）
+            const sortedOrbs = [...lootOrbs].sort((a, b) => a.x - b.x);
 
-            // 从“玩家当前位置 -> 法球”的方向延长一段再点：
-            // 直接点球心时，球可能被棋子/地形挡住；点延长线会让小小英雄从球上走过去。
-            const dx = orb.x - playerPosition.x;
-            const dy = orb.y - playerPosition.y;
-            const distance = Math.hypot(dx, dy);
-            const extend = 45; // 参考坐标下的延长距离
-            let targetX = orb.x + (distance > 1 ? dx / distance : 1) * extend;
-            let targetY = orb.y + (distance > 1 ? dy / distance : 0) * extend;
+            for (const orb of sortedOrbs) {
+                // 检查战斗状态是否发生变化
+                // 无论是 战斗→非战斗 还是 非战斗→战斗，状态变了就停止拾取
+                const currentFightingState = this.isFighting();
+                if (currentFightingState !== initialFightingState) {
+                    logger.info(
+                        `[StrategyService] 战斗状态变化 (${initialFightingState} → ${currentFightingState})，停止拾取`
+                    );
+                    await tftOperator.selfResetPosition();
+                    return pickedCount > 0;
+                }
 
-            // 不要点出掉落区域，避免点到棋盘外
-            targetX = Math.max(lootRegion.leftTop.x, Math.min(lootRegion.rightBottom.x, targetX));
-            targetY = Math.max(lootRegion.leftTop.y, Math.min(lootRegion.rightBottom.y, targetY));
+                const result = await this.tryPickUpLootOrb(orb, playerPosition);
+                playerPosition = result.position;
+                if (result.picked) pickedCount++;
+            }
 
-            logger.debug(
-                `[StrategyService] 法球拾取目标: (${targetX.toFixed(0)}, ${targetY.toFixed(0)}) ` +
-                `(玩家 (${playerPosition.x}, ${playerPosition.y}) -> 球 (${orb.x}, ${orb.y}))`
-            );
-
-            // 右键点击延长线位置，小小英雄会从法球上方走过去
-            await mouseController.clickAt({x: Math.round(targetX), y: Math.round(targetY)}, MouseButtonType.RIGHT);
-            playerPosition = {x: Math.round(targetX), y: Math.round(targetY)};
-
-            // 等待小小英雄移动到目标位置并拾取
-            await sleep(sleepTime);
-            pickedCount++;
+            // 一轮结束后重新识别：确认哪些球还在（也可能是战斗中新掉落的）
+            lootOrbs = await tftOperator.getLootOrbs();
+            if (lootOrbs.length > 0) {
+                logger.info(`[StrategyService] 仍有 ${lootOrbs.length} 个法球没有被捡起，准备重试`);
+            }
         }
 
-        logger.info(`[StrategyService] 战利品拾取完成，共拾取 ${pickedCount} 个`);
+        logger.info(`[StrategyService] 战利品拾取完成，确认拾取 ${pickedCount} 个`);
         await tftOperator.selfResetPosition();
 
         return pickedCount > 0;
+    }
+
+    /**
+     * 尝试拾取一个法球，并用重新截图确认是否真的被捡起
+     * @description 第一次按“玩家 -> 法球”的延长线点击（避开棋子/地形遮挡）；
+     *              如果法球还在，第二次直接点球心重试。
+     * @returns picked: 是否确认拾取；position: 最后一次点击的位置，作为下一个法球的路径起点
+     */
+    private async tryPickUpLootOrb(
+        orb: LootOrb,
+        playerPosition: {x: number; y: number},
+    ): Promise<{picked: boolean; position: {x: number; y: number}}> {
+        const extendPoint = this.getLootOrbExtendedPoint(orb, playerPosition, 45);
+        const directPoint = this.clampToLootRegion({x: orb.x, y: orb.y});
+        const attempts = [
+            {point: extendPoint, waitMs: 2600, label: "延长线"},
+            {point: directPoint, waitMs: 2000, label: "球心"},
+        ];
+
+        let lastPosition = playerPosition;
+        for (let i = 0; i < attempts.length; i++) {
+            const attempt = attempts[i];
+            logger.info(
+                `[StrategyService] 拾取 ${orb.type} 法球${i > 0 ? '（重试）' : ''}: ` +
+                `位置 (${orb.x}, ${orb.y}) -> ${attempt.label} (${attempt.point.x}, ${attempt.point.y})`
+            );
+
+            await mouseController.clickAt(attempt.point, MouseButtonType.RIGHT);
+            lastPosition = attempt.point;
+
+            // 等待小小英雄走过去并确认球是否消失
+            if (await this.waitForLootOrbGone(orb, attempt.waitMs)) {
+                logger.info(`[StrategyService] ${orb.type} 法球已确认拾取`);
+                return {picked: true, position: lastPosition};
+            }
+
+            logger.info(
+                `[StrategyService] ${orb.type} 法球仍在 (${orb.x}, ${orb.y})，` +
+                `${i + 1 < attempts.length ? '改为直接点球心重试' : '本轮放弃，等待下次扫描'}`
+            );
+        }
+
+        return {picked: false, position: lastPosition};
+    }
+
+    /**
+     * 轮询确认法球是否已经消失
+     * @param timeoutMs 最长等待时间；小小英雄走到法球需要一点时间，发现消失就提前返回
+     */
+    private async waitForLootOrbGone(orb: LootOrb, timeoutMs: number): Promise<boolean> {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+            await sleep(600);
+            const remaining = await tftOperator.getLootOrbs();
+            if (!this.findNearbyLootOrb(remaining, orb)) return true;
+        }
+        return false;
+    }
+
+    /** 在新截图的法球列表里找同一个球（按位置容差匹配，不严格比较颜色） */
+    private findNearbyLootOrb(orbs: LootOrb[], target: LootOrb): LootOrb | undefined {
+        let nearest: LootOrb | undefined;
+        let nearestDistance = Number.POSITIVE_INFINITY;
+        for (const orb of orbs) {
+            const distance = Math.hypot(orb.x - target.x, orb.y - target.y);
+            if (distance <= LOOT_ORB_MATCH_RADIUS && distance < nearestDistance) {
+                nearest = orb;
+                nearestDistance = distance;
+            }
+        }
+        return nearest;
+    }
+
+    /** 从“玩家位置 -> 法球”方向延长一段，避免直接点球心时被棋子/地形挡住 */
+    private getLootOrbExtendedPoint(
+        orb: LootOrb,
+        playerPosition: {x: number; y: number},
+        extend: number,
+    ): {x: number; y: number} {
+        const dx = orb.x - playerPosition.x;
+        const dy = orb.y - playerPosition.y;
+        const distance = Math.hypot(dx, dy);
+        const targetX = orb.x + (distance > 1 ? dx / distance : 1) * extend;
+        const targetY = orb.y + (distance > 1 ? dy / distance : 0) * extend;
+        return this.clampToLootRegion({x: targetX, y: targetY});
+    }
+
+    /** 把点击目标限制在掉落区域内，避免点到棋盘外 */
+    private clampToLootRegion(point: {x: number; y: number}): {x: number; y: number} {
+        return {
+            x: Math.round(Math.max(lootRegion.leftTop.x, Math.min(lootRegion.rightBottom.x, point.x))),
+            y: Math.round(Math.max(lootRegion.leftTop.y, Math.min(lootRegion.rightBottom.y, point.y))),
+        };
     }
 
     // ============================================================
@@ -2636,8 +2768,23 @@ export class StrategyService {
             await this.retryPendingPurchase();
 
             // 4. 升级策略 (先决定是否升级，因为升级会消耗大量金币，影响后续 D 牌)
+            const levelBeforeUpgrade = gameStateManager.getLevel();
             await this.planLossStreakRoll();
             await this.executeLevelUpStrategy();
+
+            // 升级会立刻增加人口上限：重新评估目标棋子，并把备战席的棋子补上新空位。
+            // 否则多出来的人口会一直空到下一回合，本回合买到的棋子也没地方站。
+            const levelAfterUpgrade = gameStateManager.getLevel();
+            if (levelAfterUpgrade !== levelBeforeUpgrade) {
+                this.updateTargetChampions(levelAfterUpgrade);
+                logger.info(
+                    `[StrategyService] 升级后人口变化: Lv.${levelBeforeUpgrade} -> Lv.${levelAfterUpgrade}，` +
+                    `重新评估阵容并补位（人口上限 ${gameStateManager.getBoardCapacity()}，` +
+                    `可上场 ${gameStateManager.getAvailableBoardSlots()}）`
+                );
+                await this.optimizeBoard(targetChampions);
+                await this.retryPendingPurchase();
+            }
 
             // 5. D 牌前清理：为了防止 D 牌时爆仓，先清理掉无用的杂鱼
             //    (腾出空间比凑利息更重要，否则 D 到了好牌买不下来)
@@ -2667,7 +2814,17 @@ export class StrategyService {
             // 注意：装备拖拽属于"高风险操作"。
             // 激进策略（保前四向）：只要"不在战斗中"且"装备栏非空"，就执行（哪怕先给打工仔挂装备也行）。
             // executeEquipStrategy 内部会自动判断是否满足执行条件
+            const capacityBeforeEquip = gameStateManager.getBoardCapacity();
             await this.executeEquipStrategy();
+
+            // 金铲铲冠冕 / 自然之力会直接增加人口上限，和升级一样需要立刻补位
+            const capacityAfterEquip = gameStateManager.getBoardCapacity();
+            if (capacityAfterEquip > capacityBeforeEquip) {
+                logger.info(
+                    `[StrategyService] 装备增加了人口上限: ${capacityBeforeEquip} -> ${capacityAfterEquip}，重新评估并补位`
+                );
+                await this.optimizeBoard(targetChampions);
+            }
         } finally {
             // 兜底：通用策略结束后，再拾取一次法球，避免浪费剩余时间
             // 如果捡到了法球，可能获得了新装备，需要重新执行装备策略
@@ -2785,12 +2942,24 @@ export class StrategyService {
 
     /**
      * 从屏幕重新识别并更新等级和经验状态
+     * @returns 等级是否发生变化（升级后人口上限变化，需要重新评估目标棋子和棋盘）
      */
-    private async updateLevelStateFromScreen(): Promise<void> {
+    private async updateLevelStateFromScreen(): Promise<boolean> {
+        const previousLevel = gameStateManager.getLevel();
         const levelInfo = await tftOperator.getLevelInfo();
-        if (levelInfo) {
-            gameStateManager.updateLevelInfo(levelInfo);
-        }
+        if (!levelInfo) return false;
+
+        gameStateManager.updateLevelInfo(levelInfo);
+        if (levelInfo.level === previousLevel) return false;
+
+        // 升级后人口上限和可购买棋子池都变了：目标棋子按新等级重新评估。
+        // 新的空位由 executeCommonStrategy 在升级策略之后统一补位。
+        this.updateTargetChampions(levelInfo.level);
+        logger.info(
+            `[StrategyService] 升级后重新评估阵容: Lv.${previousLevel} -> Lv.${levelInfo.level}，` +
+            `目标棋子 ${this.targetChampionNames.size} 个，人口上限 ${gameStateManager.getBoardCapacity()}`
+        );
+        return true;
     }
 
     /**
@@ -2847,12 +3016,14 @@ export class StrategyService {
      * @description 决定是否购买经验值
      *              策略优先级：
      *              1. 关键回合抢人口 (2-1升4, 2-5升5, 3-2升6, 4-1升7, 5-1升8) - 无视利息强制升
-     *              2. 卡利息买经验 - 只要金币 > 50，就一直买经验直到剩余金币 < 50（连败要 D 牌的回合不买，钱留给 D 牌）
+     *              2. 没有容错时 - 不留 50 利息，只为“离升级很近”的等级补经验，其余金币留给搜牌
+     *              3. 卡利息买经验 - 只要金币 > 50，就一直买经验直到剩余金币 < 50（连败要 D 牌的回合不买，钱留给 D 牌）
      */
     private async executeLevelUpStrategy(): Promise<void> {
         // 安全保护：在真正开始按 F 买经验之前，先从屏幕刷新一次等级/经验。
         // 原因：经验值可能在"回合开始自然 +2XP"等情况下变化，
         //       如果只依赖 GameStateManager 的缓存，可能会出现买多/买少。
+        // 这一步也会在检测到升级时同步重新评估目标棋子。
         await this.updateLevelStateFromScreen();
 
         const snapshot = gameStateManager.getSnapshotSync();
@@ -2863,18 +3034,33 @@ export class StrategyService {
         // 已达最大等级 (10 为上限)
         if (level >= 10 || totalXp <= 0) return;
 
+        // 容错评估：没有容错时不再留 50 利息
+        const risk = this.getSurvivalRisk();
+        if (risk.desperate) {
+            logger.info(`[StrategyService] 容错评估: ${risk.reason}`);
+        }
+
         // 1. 关键回合判定 (Standard Curve) - 无视利息，强制升到目标等级
         if (this.cloudPlan) {
-            if (this.cloudHud?.level === null || this.cloudHud?.gold === null ||
-                this.cloudPlan.targetLevel === null || this.cloudPlan.targetLevel !== level + 1) return;
-            const buyCount = Math.ceil((totalXp - currentXp) / 4);
-            if (buyCount < 1 || buyCount * 4 + this.cloudPlan.levelGoldFloor > gold) return;
-            for (let index = 0; index < buyCount; index++) {
-                await tftOperator.buyExperience();
-                await sleep(100);
+            const cloudLevel = this.cloudHud?.level;
+            const cloudGold = this.cloudHud?.gold;
+            if (cloudLevel === undefined || cloudLevel === null || cloudGold === undefined || cloudGold === null) return;
+
+            const cloudWantsLevel = this.cloudPlan.targetLevel !== null && this.cloudPlan.targetLevel === level + 1;
+            if (cloudWantsLevel) {
+                // 没有容错时不再遵守云端的升级留金，先把人口拉起来
+                const floor = risk.desperate ? 0 : this.cloudPlan.levelGoldFloor;
+                const buyCount = Math.ceil((totalXp - currentXp) / 4);
+                if (buyCount < 1 || buyCount * 4 + floor > gold) return;
+                await this.buyExperienceCount(buyCount);
+                gameStateManager.deductGold(buyCount * 4);
+                await this.finishLevelPurchase();
+                return;
             }
-            gameStateManager.deductGold(buyCount * 4);
-            await this.updateLevelStateFromScreen();
+
+            // 云端没有安排升级：只有明确没有容错、且离升级很近时，本地才补一级
+            if (!risk.desperate) return;
+            await this.tryDesperateLevelUp(level, currentXp, totalXp, gold);
             return;
         }
         if (this.cloud && (!this.cloudHud || this.cloudHud.level === null || this.cloudHud.gold === null)) return;
@@ -2890,13 +3076,9 @@ export class StrategyService {
                     `拉 ${criticalLevel} (Lv.${level} -> Lv.${level + 1}, 花费 ${cost})`
                 );
 
-                for (let i = 0; i < buyCount; i++) {
-                    await tftOperator.buyExperience();
-                    await sleep(100);
-                }
-
+                await this.buyExperienceCount(buyCount);
                 gameStateManager.deductGold(cost);
-                await this.updateLevelStateFromScreen();
+                await this.finishLevelPurchase();
             } else {
                 logger.warn(
                     `[StrategyService] 关键回合升级失败: 金币不足 (需要 ${cost}, 当前 ${gold})`
@@ -2908,7 +3090,13 @@ export class StrategyService {
         // 连败要 D 牌的回合，超过 50 的金币留给 D 牌
         if (this.lossStreakRoll) return;
 
-        // 2. 卡利息买经验 - 只要金币 > 50，就一直买经验直到剩余金币 < 50
+        // 2. 没有容错：不再为了 50 利息留钱，能补级就补级，剩余金币全部留给搜牌
+        if (risk.desperate) {
+            await this.tryDesperateLevelUp(level, currentXp, totalXp, gold);
+            return;
+        }
+
+        // 3. 卡利息买经验 - 只要金币 > 50，就一直买经验直到剩余金币 < 50
         // 计算可以买多少次经验（保持 50 利息）
         const maxBuys = Math.floor((gold - 50) / 4);
 
@@ -2927,15 +3115,97 @@ export class StrategyService {
                     (willLevelUp ? ` -> 升级到 Lv.${level + 1}` : ` -> 经验 +${actualBuys * 4}`)
                 );
 
-                for (let i = 0; i < actualBuys; i++) {
-                    await tftOperator.buyExperience();
-                    await sleep(100);
-                }
-
+                await this.buyExperienceCount(actualBuys);
                 gameStateManager.deductGold(cost);
-                await this.updateLevelStateFromScreen();
+                await this.finishLevelPurchase();
             }
         }
+    }
+
+    /**
+     * 评估本回合的“容错”：还能承受几次失败而不被淘汰
+     * @description 血量低、排名垫底，或按当前阶段伤害估算只能再输 1~2 局时，
+     *              视为没有容错，本回合应当放弃利息、放手一搏。
+     */
+    private getSurvivalRisk(): SurvivalRisk {
+        const {hp, rank} = gameStateManager.getPlayerStatus();
+        if (hp === null) {
+            return {desperate: false, reason: '血量未知，按常规运营', hp, rank, tolerance: null};
+        }
+
+        const damagePerLoss = estimateDamagePerLoss(this.currentStage);
+        const tolerance = Math.floor(hp / damagePerLoss);
+        const reasons: string[] = [];
+
+        if (hp <= LAST_STAND_HP) {
+            reasons.push(`血量 ${hp} 已到淘汰线`);
+        }
+        if (tolerance <= 1) {
+            reasons.push(`按当前阶段伤害估算只能再输 ${Math.max(0, tolerance)} 局`);
+        }
+        if (this.currentStage >= 4 && hp <= DESPERATE_HP) {
+            reasons.push(`后期血量 ${hp} 不高于 ${DESPERATE_HP}`);
+        }
+        if (this.currentStage >= 5 && tolerance <= 2) {
+            reasons.push(`后期只能再输约 ${tolerance} 局`);
+        }
+        if (this.currentStage >= 4 && rank !== null && rank >= DESPERATE_RANK && hp <= 40) {
+            reasons.push(`排名 ${rank} 且血量 ${hp} 偏低`);
+        }
+
+        const desperate = hp <= LAST_STAND_HP ||
+            tolerance <= 1 ||
+            (this.currentStage >= 4 && hp <= DESPERATE_HP) ||
+            (this.currentStage >= 5 && tolerance <= 2) ||
+            (this.currentStage >= 4 && rank !== null && rank >= DESPERATE_RANK && hp <= 40);
+
+        if (desperate) reasons.push('本回合放手一搏');
+        return {
+            desperate,
+            reason: reasons.length > 0 ? reasons.join('，') : `血量 ${hp}，仍有约 ${tolerance} 局容错`,
+            hp,
+            rank,
+            tolerance,
+        };
+    }
+
+    /**
+     * 没有容错时的补级
+     * @description 只为“离升级很近”的等级花经验钱；距离下一级太远时，
+     *              钱留给搜牌更划算（升级本身不会立刻提升场上战力）。
+     * @returns 是否执行了升级
+     */
+    private async tryDesperateLevelUp(level: number, currentXp: number, totalXp: number, gold: number): Promise<boolean> {
+        const xpNeeded = totalXp - currentXp;
+        if (xpNeeded <= 0 || xpNeeded > DESPERATE_LEVEL_XP) return false;
+
+        const buyCount = Math.ceil(xpNeeded / 4);
+        const cost = buyCount * 4;
+        if (gold < cost) return false;
+
+        logger.info(
+            `[StrategyService] 没有容错，补级: Lv.${level} -> Lv.${level + 1} ` +
+            `(${xpNeeded} XP, 花费 ${cost}, 剩余 ${gold - cost} 留给搜牌)`
+        );
+        await this.buyExperienceCount(buyCount);
+        gameStateManager.deductGold(cost);
+        await this.finishLevelPurchase();
+        return true;
+    }
+
+    /** 连续按 F 购买经验 */
+    private async buyExperienceCount(count: number): Promise<void> {
+        for (let i = 0; i < count; i++) {
+            await tftOperator.buyExperience();
+            await sleep(100);
+        }
+    }
+
+    /** 买完经验后的收尾：等升级动画结束，再从屏幕刷新等级并重新评估目标棋子 */
+    private async finishLevelPurchase(): Promise<void> {
+        // 给升级动画一点时间，避免 OCR 还读到旧等级
+        await sleep(200);
+        await this.updateLevelStateFromScreen();
     }
 
     /**
@@ -2968,7 +3238,9 @@ export class StrategyService {
      */
     private async executeRollingLoop(targetChampions: Set<ChampionKey>): Promise<void> {
         let rollCount = 0;
-        const maxRolls = this.cloudPlan?.maxRolls ?? (this.cloud ? 3 : 30);
+        const plannedRolls = this.cloudPlan?.maxRolls ?? (this.cloud ? 3 : 30);
+        // 没有容错时，云端给的搜牌次数也拉满；真正停手由金币底线和空转保护决定
+        const maxRolls = this.getSurvivalRisk().desperate ? Math.max(plannedRolls, 30) : plannedRolls;
 
         // 连续多少次刷新都没有买到任何棋子，就认为"继续 D 的收益很低"，主动停手。
         // 这个阈值的意义：避免在"目标牌不在概率池/牌库被卡"时，把金币和时间无意义地烧掉。
@@ -2996,7 +3268,7 @@ export class StrategyService {
             rollCount++;
 
             // 2. 刷新后，尝试购买
-            const buyResult = await this.autoBuyFromShop(targetChampions, "D牌后购买", this.cloudPlan?.rollGoldFloor ?? 0);
+            const buyResult = await this.autoBuyFromShop(targetChampions, "D牌后购买", this.getEffectiveRollGoldFloor());
 
             // 3. 根据购买结果决定下一步
             switch (buyResult) {
@@ -3043,8 +3315,13 @@ export class StrategyService {
         if (this.pendingPurchase) return false;
         if (this.cloud && (!this.cloudHud || this.cloudHud.gold === null)) return false;
         if (this.cloudPlan) {
-            const floor = this.cloudPlan.rollGoldFloor;
+            const risk = this.getSurvivalRisk();
+            // 没有容错时不再听云端的“留金”建议，把搜牌底线压到 0
+            const floor = risk.desperate ? 0 : this.cloudPlan.rollGoldFloor;
             if (floor === null || gameStateManager.getGold() < floor + 2) return false;
+            if (risk.desperate) {
+                logger.info(`[StrategyService] 没有容错，搜牌不留金: ${risk.reason}`);
+            }
             await tftOperator.refreshShop();
             await this.updateShopStateFromScreen();
             return true;
@@ -3066,8 +3343,15 @@ export class StrategyService {
         let threshold = 50;
         let reason = "";
 
+        // 容错评估：没有容错时不再等关键节点，也不留利息，金币直接压到 0
+        const risk = this.getSurvivalRisk();
+
+        if (risk.desperate) {
+            shouldRollThisRound = true;
+            threshold = 0;
+            reason = `没有容错，放手一搏（${risk.reason}）`;
         // 关键节点（可按需要继续加）：3-2 / 4-1 / 5-1
-        if (stage === 3 && round === 2) {
+        } else if (stage === 3 && round === 2) {
             shouldRollThisRound = true;
             threshold = 30;
             reason = "3-2 节点搜（上 6 后补 2★稳血）";
@@ -3130,6 +3414,12 @@ export class StrategyService {
         return true;
     }
 
+    /** 本回合搜牌时真正生效的留金底线（没有容错时压到 0，不再卡利息） */
+    private getEffectiveRollGoldFloor(): number {
+        if (this.getSurvivalRisk().desperate) return 0;
+        return this.cloudPlan?.rollGoldFloor ?? 0;
+    }
+
     /**
      * 获取购买原因（用于日志输出）
      */
@@ -3157,6 +3447,17 @@ export class StrategyService {
     private async sellExcessUnits(): Promise<void> {
         const currentGold = gameStateManager.getGold();
         const benchUnits = gameStateManager.getBenchUnitsWithIndex();
+
+        // 没有容错时不要再为了利息卖棋子：场上和备战席的棋子都是最后一搏的资本。
+        // 只有备战席实在太挤时才清理杂鱼，给搜牌腾位置。
+        if (this.getSurvivalRisk().desperate) {
+            logger.debug("[StrategyService] 没有容错，跳过凑利息卖棋");
+            if (benchUnits.length > 6) {
+                logger.info(`[StrategyService] 备战席拥挤 (${benchUnits.length}/9), 清理杂鱼...`);
+                await this.trySellTrashUnits();
+            }
+            return;
+        }
 
         // 1. 计算离下一个利息点还差多少钱
         // 利息点：10, 20, 30, 40, 50 (50以上不需要凑)
