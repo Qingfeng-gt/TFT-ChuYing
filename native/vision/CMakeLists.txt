@@ -1,0 +1,25 @@
+cmake_minimum_required(VERSION 3.20)
+project(tft_vision LANGUAGES CXX)
+
+if(NOT WIN32)
+    message(FATAL_ERROR "tft-vision requires Windows")
+endif()
+
+set(ORT_INCLUDE_DIR "" CACHE PATH "Directory with onnxruntime_cxx_api.h (ONNX Runtime 1.22 SDK)")
+set(JSON_INCLUDE_DIR "" CACHE PATH "Directory with nlohmann's single-header json.hpp")
+if(NOT EXISTS "${ORT_INCLUDE_DIR}/onnxruntime_cxx_api.h" OR NOT EXISTS "${JSON_INCLUDE_DIR}/json.hpp")
+    message(FATAL_ERROR "Set ORT_INCLUDE_DIR and JSON_INCLUDE_DIR to the SDK header directories")
+endif()
+
+add_executable(tft-vision main.cpp image.cpp ocr.cpp)
+target_compile_features(tft-vision PRIVATE cxx_std_17)
+target_compile_definitions(tft-vision PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 ORT_API_MANUAL_INIT)
+target_include_directories(tft-vision SYSTEM PRIVATE "${ORT_INCLUDE_DIR}" "${JSON_INCLUDE_DIR}")
+target_link_libraries(tft-vision PRIVATE d3d11 dxgi windowscodecs ole32 gdi32 user32 crypt32)
+
+if(MSVC)
+    target_compile_options(tft-vision PRIVATE /W4 /utf-8 /EHsc)
+elseif(MINGW)
+    target_compile_options(tft-vision PRIVATE -Wall -Wextra -Wpedantic)
+    target_link_options(tft-vision PRIVATE -municode -static)
+endif()

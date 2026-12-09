@@ -1,0 +1,609 @@
+{
+  "id": "5ed268a9-6e1b-4e3a-adc9-fbc78b0c0f69",
+  "name": "忍者-劫",
+  "finalComp": {
+    "champions": [
+      {
+        "name": "劫",
+        "isCore": true,
+        "items": [
+          "夜之锋刃",
+          "水银",
+          "鬼索的狂暴之刃"
+        ],
+        "starTarget": 3
+      },
+      {
+        "name": "慎",
+        "isCore": true,
+        "items": [
+          "石像鬼石板甲",
+          "巨龙之爪",
+          "棘刺背心"
+        ],
+        "starTarget": 3
+      },
+      {
+        "name": "凯南",
+        "isCore": true,
+        "items": [
+          "日炎斗篷",
+          "莫雷洛秘典",
+          "离子火花"
+        ],
+        "starTarget": 3
+      },
+      {
+        "name": "阿卡丽",
+        "isCore": true,
+        "items": [
+          "窃贼手套"
+        ],
+        "starTarget": 3
+      },
+      {
+        "name": "千珏",
+        "isCore": true,
+        "items": [
+          "基克的先驱",
+          "能量圣杯"
+        ],
+        "starTarget": 3
+      },
+      {
+        "name": "悠米",
+        "isCore": false,
+        "starTarget": 3
+      },
+      {
+        "name": "派克",
+        "isCore": false,
+        "starTarget": 3
+      },
+      {
+        "name": "提莫",
+        "isCore": false,
+        "starTarget": 3
+      },
+      {
+        "name": "黛安娜",
+        "isCore": false,
+        "starTarget": 3
+      }
+    ],
+    "traits": [
+      {
+        "key": "TFT4_Ninja",
+        "style": 2,
+        "numUnits": 4
+      },
+      {
+        "key": "TFT4_Spirit",
+        "style": 2,
+        "numUnits": 4
+      },
+      {
+        "key": "TFT4_Assassin",
+        "style": 1,
+        "numUnits": 3
+      },
+      {
+        "key": "TFT4_Mystic",
+        "style": 1,
+        "numUnits": 2
+      },
+      {
+        "key": "TFT4_Slayer",
+        "style": 0,
+        "numUnits": 2
+      },
+      {
+        "key": "TFT4_Adept",
+        "style": 0,
+        "numUnits": 1
+      },
+      {
+        "key": "TFT4_Keeper",
+        "style": 0,
+        "numUnits": 1
+      },
+      {
+        "key": "TFT4_Executioner",
+        "style": 0,
+        "numUnits": 1
+      },
+      {
+        "key": "TFT4_Cultist",
+        "style": 0,
+        "numUnits": 1
+      },
+      {
+        "key": "TFT4_Sharpshooter",
+        "style": 0,
+        "numUnits": 1
+      }
+    ]
+  },
+  "stages": {
+    "level3": {
+      "champions": [
+        {
+          "name": "劫",
+          "isCore": false
+        },
+        {
+          "name": "派克",
+          "isCore": false
+        },
+        {
+          "name": "黛安娜",
+          "isCore": false
+        }
+      ],
+      "traits": [
+        {
+          "key": "TFT4_Assassin",
+          "style": 1,
+          "numUnits": 2
+        },
+        {
+          "key": "TFT4_Ninja",
+          "style": 1,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Slayer",
+          "style": 0,
+          "numUnits": 2
+        },
+        {
+          "key": "TFT4_Cultist",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Spirit",
+          "style": 0,
+          "numUnits": 1
+        }
+      ]
+    },
+    "level4": {
+      "champions": [
+        {
+          "name": "劫",
+          "isCore": false
+        },
+        {
+          "name": "派克",
+          "isCore": false
+        },
+        {
+          "name": "提莫",
+          "isCore": false
+        },
+        {
+          "name": "黛安娜",
+          "isCore": false
+        }
+      ],
+      "traits": [
+        {
+          "key": "TFT4_Assassin",
+          "style": 1,
+          "numUnits": 2
+        },
+        {
+          "key": "TFT4_Spirit",
+          "style": 1,
+          "numUnits": 2
+        },
+        {
+          "key": "TFT4_Ninja",
+          "style": 1,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Slayer",
+          "style": 0,
+          "numUnits": 2
+        },
+        {
+          "key": "TFT4_Cultist",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Sharpshooter",
+          "style": 0,
+          "numUnits": 1
+        }
+      ]
+    },
+    "level5": {
+      "champions": [
+        {
+          "name": "悠米",
+          "isCore": false
+        },
+        {
+          "name": "劫",
+          "isCore": false
+        },
+        {
+          "name": "派克",
+          "isCore": false
+        },
+        {
+          "name": "提莫",
+          "isCore": false
+        },
+        {
+          "name": "黛安娜",
+          "isCore": false
+        }
+      ],
+      "traits": [
+        {
+          "key": "TFT4_Spirit",
+          "style": 1,
+          "numUnits": 3
+        },
+        {
+          "key": "TFT4_Assassin",
+          "style": 1,
+          "numUnits": 2
+        },
+        {
+          "key": "TFT4_Ninja",
+          "style": 1,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Slayer",
+          "style": 0,
+          "numUnits": 2
+        },
+        {
+          "key": "TFT4_Mystic",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Cultist",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Sharpshooter",
+          "style": 0,
+          "numUnits": 1
+        }
+      ]
+    },
+    "level6": {
+      "champions": [
+        {
+          "name": "千珏",
+          "isCore": false
+        },
+        {
+          "name": "悠米",
+          "isCore": false
+        },
+        {
+          "name": "劫",
+          "isCore": false
+        },
+        {
+          "name": "派克",
+          "isCore": false
+        },
+        {
+          "name": "提莫",
+          "isCore": false
+        },
+        {
+          "name": "黛安娜",
+          "isCore": false
+        }
+      ],
+      "traits": [
+        {
+          "key": "TFT4_Spirit",
+          "style": 2,
+          "numUnits": 4
+        },
+        {
+          "key": "TFT4_Assassin",
+          "style": 1,
+          "numUnits": 2
+        },
+        {
+          "key": "TFT4_Ninja",
+          "style": 1,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Slayer",
+          "style": 0,
+          "numUnits": 2
+        },
+        {
+          "key": "TFT4_Executioner",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Mystic",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Cultist",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Sharpshooter",
+          "style": 0,
+          "numUnits": 1
+        }
+      ]
+    },
+    "level7": {
+      "champions": [
+        {
+          "name": "千珏",
+          "isCore": false
+        },
+        {
+          "name": "悠米",
+          "isCore": false
+        },
+        {
+          "name": "劫",
+          "isCore": false
+        },
+        {
+          "name": "派克",
+          "isCore": false
+        },
+        {
+          "name": "提莫",
+          "isCore": false
+        },
+        {
+          "name": "黛安娜",
+          "isCore": false
+        },
+        {
+          "name": "凯南",
+          "isCore": false
+        }
+      ],
+      "traits": [
+        {
+          "key": "TFT4_Spirit",
+          "style": 2,
+          "numUnits": 4
+        },
+        {
+          "key": "TFT4_Ninja",
+          "style": 1,
+          "numUnits": 2
+        },
+        {
+          "key": "TFT4_Assassin",
+          "style": 1,
+          "numUnits": 2
+        },
+        {
+          "key": "TFT4_Slayer",
+          "style": 0,
+          "numUnits": 2
+        },
+        {
+          "key": "TFT4_Executioner",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Mystic",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Cultist",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Sharpshooter",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Keeper",
+          "style": 0,
+          "numUnits": 1
+        }
+      ]
+    },
+    "level8": {
+      "champions": [
+        {
+          "name": "劫",
+          "isCore": false
+        },
+        {
+          "name": "慎",
+          "isCore": false
+        },
+        {
+          "name": "凯南",
+          "isCore": false
+        },
+        {
+          "name": "阿卡丽",
+          "isCore": false
+        },
+        {
+          "name": "千珏",
+          "isCore": false
+        },
+        {
+          "name": "悠米",
+          "isCore": false
+        },
+        {
+          "name": "提莫",
+          "isCore": false
+        },
+        {
+          "name": "黛安娜",
+          "isCore": false
+        }
+      ],
+      "traits": [
+        {
+          "key": "TFT4_Ninja",
+          "style": 2,
+          "numUnits": 4
+        },
+        {
+          "key": "TFT4_Spirit",
+          "style": 2,
+          "numUnits": 4
+        },
+        {
+          "key": "TFT4_Mystic",
+          "style": 1,
+          "numUnits": 2
+        },
+        {
+          "key": "TFT4_Assassin",
+          "style": 1,
+          "numUnits": 2
+        },
+        {
+          "key": "TFT4_Slayer",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Adept",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Keeper",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Executioner",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Sharpshooter",
+          "style": 0,
+          "numUnits": 1
+        }
+      ]
+    },
+    "level9": {
+      "champions": [
+        {
+          "name": "劫",
+          "isCore": false
+        },
+        {
+          "name": "慎",
+          "isCore": false
+        },
+        {
+          "name": "凯南",
+          "isCore": false
+        },
+        {
+          "name": "阿卡丽",
+          "isCore": false
+        },
+        {
+          "name": "千珏",
+          "isCore": false
+        },
+        {
+          "name": "悠米",
+          "isCore": false
+        },
+        {
+          "name": "派克",
+          "isCore": false
+        },
+        {
+          "name": "提莫",
+          "isCore": false
+        },
+        {
+          "name": "黛安娜",
+          "isCore": false
+        }
+      ],
+      "traits": [
+        {
+          "key": "TFT4_Ninja",
+          "style": 2,
+          "numUnits": 4
+        },
+        {
+          "key": "TFT4_Spirit",
+          "style": 2,
+          "numUnits": 4
+        },
+        {
+          "key": "TFT4_Assassin",
+          "style": 1,
+          "numUnits": 3
+        },
+        {
+          "key": "TFT4_Mystic",
+          "style": 1,
+          "numUnits": 2
+        },
+        {
+          "key": "TFT4_Slayer",
+          "style": 0,
+          "numUnits": 2
+        },
+        {
+          "key": "TFT4_Adept",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Keeper",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Executioner",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Cultist",
+          "style": 0,
+          "numUnits": 1
+        },
+        {
+          "key": "TFT4_Sharpshooter",
+          "style": 0,
+          "numUnits": 1
+        }
+      ]
+    }
+  }
+}

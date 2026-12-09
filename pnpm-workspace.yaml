@@ -1,0 +1,9 @@
+allowBuilds:
+  bufferutil: set this to true or false
+  canvas: set this to true or false
+  electron: set this to true or false
+  esbuild: set this to true or false
+  sharp: set this to true or false
+  tesseract.js: set this to true or false
+  uiohook-napi: set this to true or false
+  utf-8-validate: set this to true or false

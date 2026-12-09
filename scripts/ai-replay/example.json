@@ -1,0 +1,45 @@
+{
+    "schemaVersion": 1,
+    "frames": [
+        {
+            "season": "S19",
+            "geometry": { "width": 2560, "height": 1440 },
+            "round": "2-1",
+            "phase": "planning",
+            "shopStatus": "open",
+            "modalStatus": "none",
+            "gold": { "status": "known", "value": 8, "confidence": 0.99 },
+            "level": { "status": "known", "value": 4, "confidence": 0.99 },
+            "bench": {
+                "SLOT_1": { "status": "empty", "confidence": 0.99 },
+                "SLOT_2": { "status": "occupied", "confidence": 0.99 }
+            },
+            "board": {
+                "R2_C4": { "status": "identified", "unitId": "DA_Gnar19", "confidence": 0.98 }
+            },
+            "shop": {
+                "SHOP_SLOT_1": { "status": "identified", "unitId": "DA_Annie19", "cost": 2, "confidence": 0.99 },
+                "SHOP_SLOT_2": { "status": "identified", "unitId": "DA_Elise19", "cost": 1, "confidence": 0.98 }
+            }
+        },
+        {
+            "season": "S19",
+            "round": "2-1",
+            "phase": "combat",
+            "shopStatus": "open",
+            "modalStatus": "none",
+            "gold": { "status": "unknown", "value": null }
+        },
+        {
+            "season": "S19",
+            "round": "2-2",
+            "phase": "planning",
+            "shopStatus": "open",
+            "modalStatus": "none",
+            "gold": { "status": "known", "value": 8, "confidence": 0.99 },
+            "shop": {
+                "SHOP_SLOT_1": { "status": "identified", "unitId": "DA_Annie19", "cost": 2, "confidence": 0.99 }
+            }
+        }
+    ]
+}
