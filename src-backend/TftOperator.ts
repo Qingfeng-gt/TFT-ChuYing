@@ -118,6 +118,8 @@ import {
     FRAME_MS,
     parseStageStringToEnum,
     isValidStageFormat,
+    normalizeStageText,
+    reconstructMissingStagePart,
     gameGeometry,
     nativeVision,
 } from "./tft";
@@ -252,6 +254,18 @@ class TftOperator {
 
     /** 当前游戏模式 */
     private tftMode: TFTMode = TFTMode.CLASSIC;
+
+    /**
+     * 最近一次成功识别的阶段文本与时间
+     * @description 阶段 OCR 会因为海克斯动画、升级弹窗、鼠标悬停等短暂失败；
+     *              短时间内的失败沿用上一次结果，避免阶段监视器误判为 UNKNOWN。
+     */
+    private lastValidStageText = '';
+    private lastValidStageAt = 0;
+    /** 上一次输出“无法识别阶段”警告的时间，用于限流 */
+    private lastStageWarnAt = 0;
+    /** 上一次因为阶段识别失败而尝试把游戏切到前台的时间，用于限流 */
+    private lastForegroundRetryAt = 0;
 
     /**
      * 当前赛季对应的棋子数据集
@@ -632,6 +646,11 @@ class TftOperator {
         try {
             // 新对局默认未锁定商店（不点击，只重置本地记录）
             this.shopLocked = false;
+            // 每局重新开始阶段缓存，避免沿用上一局的回合号
+            this.lastValidStageText = '';
+            this.lastValidStageAt = 0;
+            this.lastStageWarnAt = 0;
+            this.lastForegroundRetryAt = 0;
             const rect = await this.syncWindowOrigin();
             await tftWindowLocator.ensureForeground();
             this.startWindowSync();
@@ -685,6 +704,70 @@ class TftOperator {
     }
 
     /**
+     * 阶段监视器确认某个阶段后调用，记录为“可信阶段”
+     * @description 只有被单调校验接受过的阶段才会写入缓存，避免一次误读污染后续缺位重建
+     */
+    public acceptStage(stageText: string): void {
+        const normalized = normalizeStageText(stageText);
+        if (!isValidStageFormat(normalized)) return;
+        this.lastValidStageText = normalized;
+        this.lastValidStageAt = Date.now();
+    }
+
+    /** 同一阶段再次识别成功时刷新时间戳，让“沿用缓存/缺位重建”保持有效 */
+    private touchStageCache(stageText: string): void {
+        const normalized = normalizeStageText(stageText);
+        if (!isValidStageFormat(normalized)) return;
+        if (this.lastValidStageText && normalized === normalizeStageText(this.lastValidStageText)) {
+            this.lastValidStageAt = Date.now();
+        }
+    }
+
+    /** 解析上一次可信阶段，供缺位重建使用 */
+    private getLastValidStageParts(): { stage: number; round: number } | null {
+        const normalized = normalizeStageText(this.lastValidStageText);
+        const match = normalized.match(/^(\d+)-(\d+)$/);
+        if (!match) return null;
+        const stage = parseInt(match[1], 10);
+        const round = parseInt(match[2], 10);
+        if (stage < 1 || stage > 7 || round < 1 || round > 10) return null;
+        return { stage, round };
+    }
+
+    /**
+     * 阶段 OCR 缺位重建
+     * @description 只在最近一次可信阶段足够新时尝试，避免用过期回合乱猜
+     */
+    private repairMissingStagePart(rawText: string): string {
+        const normalized = normalizeStageText(rawText);
+        if (isValidStageFormat(normalized)) return normalized;
+        if (this.lastValidStageAt <= 0 || Date.now() - this.lastValidStageAt > 6000) return normalized;
+
+        const repaired = reconstructMissingStagePart(normalized, this.getLastValidStageParts());
+        if (!repaired || !isValidStageFormat(repaired)) return normalized;
+
+        logger.info(
+            `[TftOperator] 阶段缺位重建: "${rawText}" -> ${repaired} ` +
+            `(上一阶段 ${this.lastValidStageText})`
+        );
+        return repaired;
+    }
+
+    /**
+     * 阶段 OCR 失败时的兜底：短时间内沿用上一次成功识别的阶段
+     * @returns 是否使用了缓存结果
+     */
+    private useCachedStageOnFailure(): GameStageResult | null {
+        const ageMs = Date.now() - this.lastValidStageAt;
+        if (!this.lastValidStageText || this.lastValidStageAt <= 0 || ageMs > 2500) return null;
+
+        const type = parseStageStringToEnum(this.lastValidStageText);
+        if (type === GameStageType.UNKNOWN) return null;
+        logger.debug(`[TftOperator] 阶段 OCR 暂时失败，沿用缓存阶段: ${this.lastValidStageText}`);
+        return { type, stageText: this.lastValidStageText };
+    }
+
+    /**
      * 获取当前游戏阶段
      * @description 通过 OCR 识别游戏阶段 (如 "2-1", "3-5")
      *              根据用户设置的游戏模式，直接读取对应区域，避免逐个试错
@@ -696,24 +779,53 @@ class TftOperator {
             if (this.shouldUseNative()) {
                 const frame = await nativeVision.observe();
                 if (frame?.round) {
-                    const stageType = parseStageStringToEnum(frame.round);
+                    const roundText = this.repairMissingStagePart(frame.round);
+                    const stageType = parseStageStringToEnum(roundText);
                     if (stageType !== GameStageType.UNKNOWN) {
                         this.tftMode = TFTMode.CLASSIC;
-                        return { type: stageType, stageText: frame.round };
+                        this.touchStageCache(roundText);
+                        return { type: stageType, stageText: roundText };
                     }
                 }
                 logger.debug('[TftOperator] 原生阶段帧不可用，回退原版 OCR');
             }
 
             /**
-             * 阶段识别统一使用 `forOCR=false`（原图，不做二值化/灰度等预处理）。
-             *
-             * 原因：海克斯出现时背景会整体变暗，二值化(threshold)会丢失大量细节，
-             * 直接导致 "2-1" 这类阶段文字被"吃掉"。用原图 OCR 能保留色彩/对比信息。
+             * 阶段文字很小，统一用原图识别：
+             * 海克斯出现时背景会整体变暗，二值化(threshold)会丢失大量细节，
+             * 直接把 "2-1" 这类阶段文字"吃掉"；原图 OCR 能保留色彩/对比信息。
              */
             const recognizeStageText = async (region: Region): Promise<string> => {
                 const rawPng = await screenCapture.captureRegionAsPng(region, false);
-                return await ocrService.recognize(rawPng, OcrWorkerType.GAME_STAGE);
+                const recognized = await ocrService.recognize(rawPng, OcrWorkerType.GAME_STAGE);
+                // OCR 经常把 "2-3" 读成 "23"，或者只读到其中一位数字：
+                // 先归一化/拆解，再结合上一可信阶段做缺位重建。
+                // 发条鸟阶段是 x-10 制，不做缺位推断，避免把它猜成常规赛制。
+                if (this.activeMode === TFTMode.CLOCKWORK_TRAILS) {
+                    return normalizeStageText(recognized);
+                }
+                return this.repairMissingStagePart(recognized);
+            };
+
+            const readStageText = async (): Promise<string> => {
+                const normalRegion = this.getStageAbsoluteRegion(false);
+                const stageOneRegion = this.getStageAbsoluteRegion(true);
+                const attempts: Region[] = [normalRegion, stageOneRegion];
+
+                let lastText = '';
+                for (const region of attempts) {
+                    try {
+                        const text = await recognizeStageText(region);
+                        if (text) lastText = text;
+                        if (isValidStageFormat(text)) return text;
+                    } catch (error) {
+                        logger.debug(
+                            `[TftOperator] 阶段 OCR 尝试失败: ` +
+                            `${error instanceof Error ? error.message : error}`
+                        );
+                    }
+                }
+                return lastText;
             };
 
             // 从设置中获取当前游戏模式，根据模式选择识别策略
@@ -730,6 +842,7 @@ class TftOperator {
                     this.tftMode = TFTMode.CLOCKWORK_TRAILS;
                     const stageType = parseStageStringToEnum(clockText);
                     if (stageType !== GameStageType.UNKNOWN) {
+                        this.touchStageCache(clockText);
                         return { type: stageType, stageText: clockText };
                     }
                     // 解析失败时，返回 PVP 类型（发条鸟模式全程都是战斗）
@@ -738,34 +851,71 @@ class TftOperator {
 
                 // 发条鸟区域 OCR 识别失败，可能是过渡帧等临时情况
                 // 对局结束由客户端日志判断（见 GameRunningState），这里不做处理
-                logger.warn(`[TftOperator] 发条鸟模式阶段识别失败: "${clockText ?? "null"}"。请检查：1. 云顶之弈是否为窗口化；2. 挂机期间是否手动改过窗口大小；3. 游戏窗口是否被其他窗口遮挡。`);
+                const cached = this.useCachedStageOnFailure();
+                if (cached) return cached;
+                const now = Date.now();
+                const message = `[TftOperator] 发条鸟模式阶段识别失败: "${clockText ?? "null"}"。请检查：1. 云顶之弈是否为窗口化；2. 挂机期间是否手动改过窗口大小；3. 游戏窗口是否被其他窗口遮挡。`;
+                if (now - this.lastStageWarnAt > 10_000) {
+                    this.lastStageWarnAt = now;
+                    logger.warn(message);
+                } else {
+                    logger.debug(message);
+                }
                 return { type: GameStageType.UNKNOWN, stageText: "" };
             }
 
             // ============================================================
             // 经典/排位模式：标准识别流程
             // ============================================================
-            let stageText = "";
+            // 1. 多区域 + 多预处理尝试
+            let stageText = await readStageText();
 
-            // 1. 先尝试标准区域 (2-1, 3-5, 4-2 等)
-            const normalRegion = this.getStageAbsoluteRegion(false);
-            stageText = await recognizeStageText(normalRegion);
-
-            // 2. 如果标准区域识别失败，尝试 Stage 1 区域
-            //    （第一阶段的 UI 位置略有不同）
+            // 2. 仍然失败时稍等一帧再试一次：升级弹窗/动画经常只遮挡很短时间
             if (!isValidStageFormat(stageText)) {
-                const stageOneRegion = this.getStageAbsoluteRegion(true);
-                stageText = await recognizeStageText(stageOneRegion);
+                await sleep(180);
+                stageText = await readStageText();
             }
 
-            // 3. 解析阶段字符串
+            // 3. 仍然失败时尝试把游戏切回前台再读。
+            //    截屏抓的是屏幕像素，游戏被其他窗口盖住时必然读不到；限流避免反复抢焦点。
+            if (!isValidStageFormat(stageText)) {
+                const now = Date.now();
+                if (now - this.lastForegroundRetryAt > 10_000) {
+                    this.lastForegroundRetryAt = now;
+                    try {
+                        logger.warn("[TftOperator] 阶段识别失败，尝试把云顶之弈切回前台后重读");
+                        await tftWindowLocator.ensureForeground();
+                        await sleep(250);
+                        stageText = await readStageText();
+                    } catch (error) {
+                        logger.debug(
+                            `[TftOperator] 切回游戏窗口失败: ${error instanceof Error ? error.message : error}`
+                        );
+                    }
+                }
+            }
+
+            // 4. 解析阶段字符串
             const stageType = parseStageStringToEnum(stageText);
 
             if (stageType !== GameStageType.UNKNOWN) {
                 // logger.info(`[TftOperator] 识别阶段: [${stageText}] -> ${stageType}`);
                 this.tftMode = TFTMode.CLASSIC;
+                this.touchStageCache(stageText);
             } else {
-                logger.warn(`[TftOperator] 无法识别当前阶段: "${stageText ?? "null"}。请检查：1. 云顶之弈是否为窗口化；2. 挂机期间是否手动改过窗口大小；3. 游戏窗口是否被其他窗口遮挡。"`);
+                // 短暂 OCR 失败（动画、弹窗、鼠标悬停）沿用上一阶段，避免阶段监视器漏帧
+                const cached = this.useCachedStageOnFailure();
+                if (cached) return cached;
+
+                // 真正识别失败时也限流，避免每秒刷屏
+                const now = Date.now();
+                const message = `[TftOperator] 无法识别当前阶段: "${stageText ?? "null"}。请检查：1. 云顶之弈是否为窗口化；2. 挂机期间是否手动改过窗口大小；3. 游戏窗口是否被其他窗口遮挡。`;
+                if (now - this.lastStageWarnAt > 10_000) {
+                    this.lastStageWarnAt = now;
+                    logger.warn(message);
+                } else {
+                    logger.debug(message);
+                }
             }
 
             return { type: stageType, stageText: stageText || "" };

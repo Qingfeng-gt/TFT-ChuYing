@@ -129,6 +129,7 @@ function PlanDetails({plan}: {plan: CloudPlan}) {
     return <PlanGrid>
         <div><dt>升级</dt><dd>{upgrade}</dd></div>
         <div><dt>搜牌</dt><dd>{roll}</dd></div>
+        <div><dt>打法</dt><dd>{plan.highCostRoll ? '梭哈高费（转九五）' : '常规运营'}</dd></div>
         <div><dt>买牌优先</dt><dd>{planValue(plan.buyPriority.join('、'))}</dd></div>
         <div><dt>站位</dt><dd>{planValue(plan.positioning.map(item => `${item.champion}·${item.role === 'frontline' ? '前排' : '后排'}`).join('、'))}</dd></div>
         <div><dt>装备</dt><dd>{planValue(plan.equipFor.map(item => `${item.item}→${item.champion}`).join('、'))}</dd></div>
