@@ -41,18 +41,6 @@ const SettingsCard = styled.div`
   padding: ${props => props.theme.spacing.medium};
 `;
 
-const IconWrapper = styled.div`
-  color: ${props => props.theme.colors.gold};
-  display: flex;
-  align-items: center;
-  justify-content: center;
-
-  // 给 Material Icon 设置一下大小
-  .MuiSvgIcon-root {
-    font-size: 28px;
-  }
-`;
-
 // 快捷键输入框样式
 const HotkeyInput = styled.div<{ $isRecording: boolean }>`
   background-color: ${props => props.theme.colors.sidebarBg};
@@ -548,14 +536,14 @@ const SettingsPage = () => {
 
     // 监听快捷键录入（统一处理两个快捷键的录入）
     useEffect(() => {
-        if (isRecordingHotkey) {
-            window.addEventListener('keydown', handleHotkeyKeyDown);
-            return () => window.removeEventListener('keydown', handleHotkeyKeyDown);
-        }
-        if (isRecordingStopAfterGameHotkey) {
-            window.addEventListener('keydown', handleStopAfterGameHotkeyKeyDown);
-            return () => window.removeEventListener('keydown', handleStopAfterGameHotkeyKeyDown);
-        }
+        const handler = isRecordingHotkey
+            ? handleHotkeyKeyDown
+            : isRecordingStopAfterGameHotkey
+                ? handleStopAfterGameHotkeyKeyDown
+                : null;
+        if (!handler) return;
+        window.addEventListener('keydown', handler);
+        return () => window.removeEventListener('keydown', handler);
     }, [isRecordingHotkey, isRecordingStopAfterGameHotkey, handleHotkeyKeyDown, handleStopAfterGameHotkeyKeyDown]);
 
     // 处理日志清理阈值变化

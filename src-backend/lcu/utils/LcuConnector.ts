@@ -135,7 +135,7 @@ class LCUConnector extends EventEmitter {
         const installDirRegexMac = /--install-directory=(.+?)(?=\s+--|$)/;
 
         let command: string;
-        let executionOptions = {};
+        let executionOptions: { shell?: string } = {};
 
         if (!isWindows) {
             // macOS / Linux: 使用 ps 命令

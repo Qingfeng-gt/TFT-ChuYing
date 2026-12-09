@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-import {ConfigApi, HexApi, IpcApi, LcuApi, TftApi, LineupApi, UtilApi, SettingsApi, StatsApi, DebugToolsApi, WindowControlsApi} from "../electron/preload.ts";
+import {ConfigApi, HexApi, IpcApi, LcuApi, TftApi, LineupApi, UtilApi, SettingsApi, StatsApi, DebugToolsApi, WindowControlsApi, IpcRendererBridge} from "../electron/preload.ts";
 import type { AiApi } from '../src-backend/ai/types';
 
 export {}   // 让文件变成模块，避免全局污染
@@ -9,6 +9,7 @@ export {}   // 让文件变成模块，避免全局污染
 
 declare global {
     interface Window {
+        ipcRenderer:IpcRendererBridge
         ipc:IpcApi
         lcu:LcuApi
         config:ConfigApi
