@@ -4,6 +4,14 @@ const LEVEL_CONFIRM_AND_FIELD_MS = 3100;
 const EMERGENCY_ROLL_MS = 3600;
 const EMERGENCY_ROLL_GOLD = 8;
 
+/** OCR 尚未识别倒计时；按侦测到换回合的时刻估算，历史回放沿用相同口径。 */
+export function estimatedPlanningDurationMs(stageType: string): number | null {
+    if (stageType === 'PVE') return 19_000;
+    if (stageType === 'AUGMENT') return 39_000;
+    if (stageType === 'PVP' || stageType === 'EARLY_PVE') return 29_000;
+    return null;
+}
+
 export function shopRollTimeNeeded(urgent: boolean, canImproveBoard: boolean, equipCount: number): number {
     const fieldReserveMs = canImproveBoard ? 3800 : 1200;
     const equipReserveMs = Math.min(equipCount, urgent ? 1 : 2) * 2200;

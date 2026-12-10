@@ -1,12 +1,12 @@
-// node scripts/ai-replay/verify-round-economy.cjs <14-22 log> <14-53 log>
+// 无参数运行执行层回归；可追加 2026-12-10 的 14-22 / 14-53 日志回放经济故障。
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
 
 const [firstLog, secondLog] = process.argv.slice(2);
-if (!firstLog || !secondLog) {
-    console.error('用法: node scripts/ai-replay/verify-round-economy.cjs <14-22 日志> <14-53 日志>');
+if (Boolean(firstLog) !== Boolean(secondLog) || process.argv.length > 4) {
+    console.error('用法: node scripts/ai-replay/verify-round-economy.cjs [<14-22 日志> <14-53 日志>]');
     process.exit(2);
 }
 
@@ -26,7 +26,8 @@ function readRounds(file) {
 }
 
 function observation(rounds, round) {
-    const line = rounds.get(round).find(value => value.includes(' 观察: {'));
+    const line = rounds.get(round)?.find(value => value.includes(' 观察: {'));
+    assert.ok(line, `历史经济回归用例缺少 ${round} 观察，请传入指定的两份日志；其他日志请用 ai:replay:plans。`);
     return JSON.parse(line.slice(line.indexOf(' 观察: ') + ' 观察: '.length));
 }
 
@@ -54,7 +55,8 @@ const deps = {
     TFTProtocol: protocol,
     TFTProtocolS18: {levelRegion: {}, coinRegion: {}, fightBoardSlotPoint: boardPoints, benchSlotPoints: benchPoints},
     SeasonRegistry: {
-        getCurrentChessData: () => ({}), getSeasonIdByMode: () => 'S19',
+        getCurrentChessData: () => ({}), getChampionRange: () => 1, getSeasonIdByMode: () => 'S19',
+        getChessDataByMode: () => ({}), getCurrentTraitData: () => ({}),
     },
     SettingsStore: {settingsStore: {get: () => 'RANK'}},
     GameStageMonitor: {gameStageMonitor: monitor},
@@ -103,11 +105,14 @@ function makeSnapshot(observed) {
     };
 }
 
-async function verify() {
-    const first = readRounds(firstLog);
-    const second = readRounds(secondLog);
+function createHarness() {
     deps.HudValidation = loadSource('src-backend/tft/recognition/HudValidation.ts');
     deps.RoundActionBudget = loadSource('src-backend/services/RoundActionBudget.ts');
+    deps.trait = loadSource('src-backend/TFTInfo/trait.ts');
+    deps['trait.ts'] = deps.trait;
+    deps.chess = loadSource('src-backend/TFTInfo/chess.ts');
+    deps.championRole = loadSource('src-backend/TFTInfo/championRole.ts');
+    deps['cloud-policy'] = loadSource('src-backend/ai/cloud-policy.ts');
     deps.TftOperator = loadSource('src-backend/TftOperator.ts');
     deps.GameStateManager = loadSource('src-backend/services/GameStateManager.ts');
     const {tftOperator: operator} = deps.TftOperator;
@@ -122,6 +127,112 @@ async function verify() {
         strategy.currentStage = monitor.stage;
         strategy.currentRound = monitor.round;
     };
+
+    return {operator, state, strategy, enter};
+}
+
+async function verifyCloudExecution({operator, state, strategy, enter}) {
+    const events = [];
+    let timeLeft = 20_000;
+    const card = (displayName, price = 1, attackRange = 1) => ({displayName, price, attackRange, traits: []});
+    const bench = (slot, tftUnit, starLevel = 1) => ({location: `SLOT_${slot}`, tftUnit, starLevel, equips: []});
+    const taric = card('塔里克');
+    const zoe = card('佐伊', 1, 4);
+    const ashe = card('艾希', 4, 4);
+    const camille = card('卡蜜尔', 2);
+    const leona = card('蕾欧娜', 2);
+    strategy.cloud = {};
+    strategy.planningTimeLeft = () => timeLeft;
+    enter('4-1');
+    state.updatePlayerStatus(72, 2);
+    const setPlan = patch => {
+        strategy.cloudHud = {gold: 15};
+        strategy.cloudPlan = {round: '4-1', primaryAction: 'roll', targetLevel: null, maxRolls: 5, rollGoldFloor: 10,
+            levelGoldFloor: 50, buyPriority: ['佐伊', '塔里克'], fieldPriority: [], positioning: [], equipFor: [], sellPriority: [], ...patch};
+    };
+    const arrange = ({board = [], units = [], covered = [], shop = [], level = 4, gold = 15, occupied = []} = {}) => {
+        state.updateSnapshot({level, currentXp: 0, totalXp: 10, gold, equipments: [],
+            boardUnits: Object.keys(boardPoints).map(location => board.find(unit => unit.location === location) ?? null),
+            boardOccupiedSlots: occupied, benchUnits: Object.keys(benchPoints).map(location => units.find(unit => unit.location === location) ?? null),
+            benchOccupiedSlots: covered, shopUnits: Array.from({length: 5}, (_, i) => shop[i] ?? null)});
+        strategy.pendingPurchase = null;
+        events.length = 0;
+    };
+    operator.isShopSlotEmpty = async () => false;
+    operator.buyAtSlot = async slot => { events.push(['buy', slot]); };
+    operator.setShopLock = async locked => { events.push(['lock', locked]); };
+    operator.getBenchOccupiedSlots = async () => new Set(state.getSnapshotSync().benchOccupiedSlots);
+    strategy.confirmPurchase = async () => ({confirmed: true, gold: null});
+    const buy = () => strategy.autoBuyFromShop(new Set(), '执行回归', 10, false);
+
+    // 左侧是低优先级牌，金币只允许买一张：必须从右格购买新计划指定的头牌。
+    arrange({shop: [taric, zoe], gold: 11});
+    setPlan({});
+    assert.equal(await buy(), 'BOUGHT');
+    assert.deepEqual(events, [['buy', 2]]);
+    assert.equal(state.getKnownGold(), 10);
+
+    // 备战席含未知单位而满席：先合星腾出唯一空位，随后必须回到原优先级。
+    arrange({units: [bench(1, taric), bench(2, taric)], covered: Object.keys(benchPoints), shop: [ashe, taric, zoe]});
+    setPlan({buyPriority: ['佐伊', '艾希', '塔里克']});
+    assert.equal(await buy(), 'BOUGHT');
+    assert.deepEqual(events, [['buy', 2], ['buy', 3]]);
+    assert.equal(state.getBenchUnits()[0].starLevel, 2);
+    assert.equal(state.getBenchUnits()[1].tftUnit.displayName, '佐伊');
+
+    // 旧锁定牌被新计划放弃，必须显式解锁，不能抢占新计划的额度。
+    arrange({shop: [taric, zoe], gold: 11});
+    strategy.pendingPurchase = {slot: 0, champion: '塔里克', price: 1, roundsHeld: 1};
+    setPlan({buyPriority: ['佐伊']});
+    await buy();
+    assert.deepEqual(events, [['lock', false], ['buy', 2]]);
+    assert.equal(strategy.pendingPurchase, null);
+
+    // 未知槽位不能当作空位；放弃锁定后时间不足时不得刷新。
+    arrange({covered: Object.keys(benchPoints), shop: [zoe]});
+    setPlan({buyPriority: ['佐伊']});
+    assert.equal(await buy(), 'BENCH_FULL');
+    assert.deepEqual(events, [['lock', true]]);
+    assert.equal(strategy.pendingPurchase.champion, '佐伊');
+    operator.setShopLock = async locked => { events.push(['lock', locked]); timeLeft = 4_900; };
+    operator.refreshShop = async () => assert.fail('解锁后剩余时间不足，不应点击刷新');
+    timeLeft = 5_010;
+    assert.equal(await strategy.executeRollStrategy(5_000, true), false);
+    assert.deepEqual(events, [['lock', true], ['lock', false]]);
+    assert.equal(strategy.pendingPurchase, null);
+    timeLeft = 20_000;
+
+    // 卖牌需匹配槽位、棋名，保留点名上场棋子，且画面复核失败时不点击出售。
+    arrange({units: [bench(1, camille), bench(2, taric), bench(3, leona), bench(4, ashe)]});
+    setPlan({buyPriority: [], fieldPriority: ['塔里克'], sellPriority: [
+        {champion: '佐伊', benchSlot: 1}, {champion: '塔里克', benchSlot: 2},
+        {champion: '蕾欧娜', benchSlot: 3}, {champion: '艾希', benchSlot: 4},
+    ]});
+    operator.confirmUnequippedBenchUnit = async (location, name) => { events.push(['verify', location, name]); return name === '艾希'; };
+    operator.sellUnit = async location => { events.push(['sell', location]); return true; };
+    await strategy.executeCloudSellPriority();
+    assert.deepEqual(events, [['verify', 'SLOT_3', '蕾欧娜'], ['verify', 'SLOT_4', '艾希'], ['sell', 'SLOT_4']]);
+    assert.equal(state.getBenchUnits()[3], null);
+    assert.equal(state.getKnownGold(), 19);
+
+    // 识别坐标和占位扫描取并集，只有真实人口空位才执行优先上场。
+    arrange({level: 3, occupied: ['R2_C2'], board: [{...bench(1, taric), location: 'R2_C1'}],
+        units: [bench(1, ashe, 2), bench(2, zoe)]});
+    setPlan({fieldPriority: ['佐伊']});
+    operator.moveBenchToBoard = async location => { events.push(['field', location]); return true; };
+    assert.equal(state.getBoardUnitCount(), 2);
+    await strategy.optimizeBoard(new Set(), false);
+    assert.deepEqual(events, [['field', 'SLOT_2']]);
+    assert.equal(state.getBoardUnitCount(), 3);
+    console.log('通过 · 云端执行：买牌排序、满席合星、解锁、过期卖牌、未知占位与上场优先');
+}
+
+async function verify() {
+    await verifyCloudExecution(createHarness());
+    if (!firstLog || !secondLog) return;
+    const first = readRounds(firstLog);
+    const second = readRounds(secondLog);
+    const {operator, state, strategy, enter} = createHarness();
 
     for (const [rounds, round, total] of [[first, '2-6', 20], [second, '3-5', 36]]) {
         const observed = observation(rounds, round);

@@ -104,6 +104,7 @@ export const shopLockPointClockwork = { x: shopLockPoint.x + CLOCKWORK_HUD_OFFSE
 
 //  右侧玩家列表的血量区域（S19 1280x720 实测：HP 数字和头像左缘）
 export const playerHpStripRegion = {
+    showTop: { x: 1264, y: 96 }, //点击显示排名按钮
     leftTop: { x: 1175, y: 110 },
     rightBottom: { x: 1240, y: 540 },
 }

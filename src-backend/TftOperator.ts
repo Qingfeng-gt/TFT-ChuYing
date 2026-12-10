@@ -487,6 +487,9 @@ class TftOperator {
         const region = playerHpStripRegion;
         const width = region.rightBottom.x - region.leftTop.x;
         const height = region.rightBottom.y - region.leftTop.y;
+        //截图之前先保证排名列表是打开的，所以先点击显示排名按钮
+        await mouseController.clickAt(playerHpStripRegion.showTop, MouseButtonType.LEFT);
+
         const raw = await screenCapture.captureGameRegionAsPng(region, false);
         const png = await sharp(raw)
             .resize({width: width * 6, height: height * 6, kernel: 'lanczos3'})
@@ -1177,18 +1180,22 @@ class TftOperator {
         label: string,
         chessData: Record<string, TFTUnit>,
         forgeSlotIndex?: number,
+        requireFreshPanelWhile?: () => boolean,
     ): Promise<InspectResult> {
+        const unknown = (): InspectResult => ({tftUnit: null, forgeType: ItemForgeType.NONE, cleanName: '', namePng: Buffer.alloc(0)});
         const checkForge = async () => forgeSlotIndex === undefined
             ? ItemForgeType.NONE
             : this.checkItemForgeTooltip(point, forgeSlotIndex);
 
         const before = await this.captureDetailPanel();
+        if (requireFreshPanelWhile && !requireFreshPanelWhile()) return unknown();
         await mouseController.clickInFrames(point, MouseButtonType.RIGHT);
 
         const deadline = Date.now() + (forgeSlotIndex === undefined ? DETAIL_PANEL_TIMEOUT_MS : NO_BAR_TIMEOUT_MS);
         let previous = before;
 
         for (let polls = 1; Date.now() < deadline; polls++) {
+            if (requireFreshPanelWhile && !requireFreshPanelWhile()) return unknown();
             const current = await this.captureDetailPanel();
 
             // 变了，而且和上一次检查相比已经稳定（不在过渡动画里）
@@ -1209,6 +1216,8 @@ class TftOperator {
             await sleep(DETAIL_PANEL_POLL_MS);
         }
 
+        // 卖牌前必须见到点该槽后新打开的面板；不能把旧面板的名字当成复核成功。
+        if (requireFreshPanelWhile) return unknown();
         // 等满了：点的不是棋子，或者一直认不出来
         const forgeType = await checkForge();
         const result = await this.recognizeDetailPanelUnit(chessData);
@@ -1302,7 +1311,12 @@ class TftOperator {
      * @returns 识别到的装备数组（TFTEquip 类型，不包含槽位信息，空槽位会被过滤）
      */
     private async getDetailPanelEquips(): Promise<TFTEquip[]> {
+        return (await this.readDetailPanelEquipSlots()).equips;
+    }
+
+    private async readDetailPanelEquipSlots(): Promise<{equips: TFTEquip[]; allSlotsKnown: boolean}> {
         const equips: TFTEquip[] = [];
+        let allSlotsKnown = true;
 
         // 遍历详情面板的 3 个装备槽位 (SLOT_1, SLOT_2, SLOT_3)
         for (const [slotName, regionDef] of Object.entries(detailEquipRegion)) {
@@ -1318,6 +1332,7 @@ class TftOperator {
                 // 使用模板匹配识别装备（复用装备栏的识别逻辑）
                 // matchEquip 内部会将图像缩放到 24x24 以匹配模板尺寸
                 const matchResult = templateMatcher.matchEquip(targetMat);
+                if (!matchResult) allSlotsKnown = false;
 
                 // 过滤掉空槽位，只保留实际装备
                 if (matchResult && matchResult.name !== "空槽位") {
@@ -1335,6 +1350,7 @@ class TftOperator {
                 }
                 // 注意：如果槽位为空或识别失败，不添加到数组中（棋子可能没有装备或只有 1-2 件）
             } catch (e: any) {
+                allSlotsKnown = false;
                 logger.warn(`[详情面板装备 ${slotName}] 扫描异常: ${e.message}`);
             } finally {
                 // 释放 OpenCV Mat 内存，防止内存泄漏
@@ -1344,7 +1360,7 @@ class TftOperator {
             }
         }
 
-        return equips;
+        return {equips, allSlotsKnown};
     }
 
     /**
@@ -1552,6 +1568,24 @@ class TftOperator {
             starLevel: -1,  // 特殊单位无星级
             equips: [],
         };
+    }
+
+    /** 专用于卖牌前确认：只返回能复核为已识别、空装且一星的备战席棋子。 */
+    public async confirmUnequippedBenchUnit(location: BenchLocation, expectedName: string,
+                                            canContinue: () => boolean): Promise<boolean> {
+        this.ensureInitialized();
+        if (!canContinue() || !(await this.getBenchOccupiedSlots()).has(location) || !canContinue()) return false;
+        try {
+            const {tftUnit} = await this.inspectUnit(benchSlotPoints[location], `复核备战席 ${location}`,
+                this.getActiveChessData(), undefined, canContinue);
+            if (tftUnit?.displayName !== expectedName || !canContinue()) return false;
+            const [stars, {equips, allSlotsKnown}] = await Promise.all([
+                this.getDetailPanelStarLevel(), this.readDetailPanelEquipSlots(),
+            ]);
+            return stars === 1 && allSlotsKnown && equips.length === 0;
+        } finally {
+            if (canContinue()) await this.closeDetailPanel();
+        }
     }
 
     /**

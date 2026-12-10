@@ -183,9 +183,10 @@ export class GameStateManager {
 
         // 统计日志
         const benchCount = data.benchUnits.filter(u => u !== null).length;
-        const benchOccupied = Math.max(data.benchOccupiedSlots?.length ?? benchCount, benchCount);
+        const benchOccupied = new Set([...data.benchOccupiedSlots ?? [],
+            ...data.benchUnits.flatMap(unit => unit ? [unit.location] : [])]).size;
         const boardCount = data.boardUnits.filter(u => u !== null).length;
-        const occupiedCount = Math.max(data.boardOccupiedSlots?.length ?? boardCount, boardCount);
+        const occupiedCount = this.getBoardUnitCount();
         const shopCount = data.shopUnits.filter(u => u !== null).length;
 
         logger.info(
@@ -1025,10 +1026,10 @@ export class GameStateManager {
      *              棋盘最大容量 = 玩家等级
      */
     public getBoardUnitCount(): number {
-        const recognized = this.getBoardUnits().filter(unit => unit !== null).length;
-        // 有占位信息时取两者较大值：识别失败的棋子算占位，识别成功但血条漏检的也算
-        const occupied = this.snapshot?.boardOccupiedSlots;
-        return occupied ? Math.max(occupied.length, recognized) : recognized;
+        const occupied = this.getBoardOccupiedSlots() ?? new Set<BoardLocation>();
+        // 取并集而不是两者较大值：同一帧可能既有身份未知的占位，也有血条漏检的已知单位。
+        for (const unit of this.getBoardUnits()) if (unit) occupied.add(unit.location);
+        return occupied.size;
     }
 
     /** 获取棋盘实际占位槽位；没有占位快照时返回 null */
