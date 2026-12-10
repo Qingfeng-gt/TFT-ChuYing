@@ -1,26 +1,43 @@
 import { DEEPSEEK_DEFAULTS, type CloudAugmentChoice, type CloudObservation, type CloudPlan, type CloudSettings } from './cloud-types';
+import { getCurrentChessData } from '../TFTInfo/SeasonRegistry';
 
 export const S19_SYSTEM_PROMPT = `你是 S19「棱彩音乐盛典」云顶之弈的回合策略大脑，目标是活到结算并尽量进入前四，不投降。
-输入 JSON 是本机识别到的本回合信息。阵容只从 lineups 里选，使用精确 id。一旦 lockedLineupId 存在，不换阵。
+输入 JSON 是本机识别到的本回合信息。lineups 是全部候选阵容（精确 id），currentLineupId 是当前正在使用的阵容。
+阵容不要锁死：lineupId 填 null 表示沿用当前阵容；需要变阵时填 lineups 中任一 id。当前阵容关键牌一直不来、商店/备战席明显更贴合另一套、或需要转高费阵容时，果断换阵。
+board / bench 里每个棋子带 items（它已经穿在身上的装备），顶层 items 是装备栏里的可用装备。给装备必须结合棋子已有装备：equipFor 不要给已经带着同名装备的棋子，也不要给已经 3 件装备的棋子；equipFor 的装备名也可以直接填某个棋子身上已有的装备，如果它穿错了人、而装备栏里有拆卸器，本地会拆下来转移给正确目标。
 基于场上和备战席的对子、核心牌、商店、装备与连胜/连败决定经济。开局优先上战力和积累经济；正常参考 2-1 到 4、2-5 到 5、3-2 到 6、4-1 到 7、5-1 到 8，按实际局势调整。
 低费追三星阵容不要过早升级；有对子且需要止血时可以降低搜牌底线，不能只因商店缺牌就打空。高人口阵优先升级，未到成型人口时少搜。
 缺失字段为未知，不能臆测血量、对手或强化内容。playerHp/playerRank 已知时：血量低于 30 或排名在 5 名以后优先止血、提升战力；血量高于 50 且连胜时可以贪经济/升级。未知时按常规运营。
-没有容错时（血量 <= 25，或按血量和阶段估算再输 1~2 局就会被淘汰，或后期排名垫底）必须放手一搏：rollGoldFloor 设 0，maxRolls 至少 5，可以升级时 targetLevel 填下一级且 levelGoldFloor 设 0；不要再保留 30 以上金币。
+没有容错时（血量 <= 25，或按血量和阶段估算再输 1~2 局就会被淘汰，或后期排名垫底）必须放手一搏：rollGoldFloor 设 0，maxRolls 至少 5，可以升级时 targetLevel 填更高等级且 levelGoldFloor 设 0；不要再保留 30 以上金币。
+决定转九五/梭哈高费时把 highCostRoll 设为 true：本地会优先买任意 4/5 费棋子（不必先出现在商店），并把搜牌留金压到 0；这时 targetLevel 可以直接填 9。不是搏命回合时 highCostRoll 填 false。
 只提供阵容和经济参数。具体买卖、站位和装备由本地规则执行；海克斯选择由独立的海克斯请求决定；禁止返回坐标、命令或其它动作。
-还可以返回三个可选数组：buyPriority（本回合商店优先购买的棋子中文名，最多 8 个）、positioning（{"champion":"棋子名","role":"frontline"|"backline"}，最多 9 个，只影响新上场棋子）、equipFor（{"item":"装备名","champion":"棋子名"}，最多 4 个）。这些名字只能来自输入里出现过的棋盘、备战席、商店、阵容或装备栏；没有把握就返回空数组。
+还可以返回三个可选数组：buyPriority（本回合优先购买的棋子中文名，最多 8 个，可以是当前赛季任意棋子，包括还没出现在商店的 4/5 费）、positioning（{"champion":"棋子名","role":"frontline"|"backline"}，最多 9 个，只影响新上场棋子）、equipFor（{"item":"装备名","champion":"棋子名"}，最多 4 个，只填可穿戴装备，不要填拆卸器/重铸器这类特殊道具）。positioning 的棋子名、equipFor 的棋子名必须来自输入里出现过的棋盘/备战席/商店/阵容，equipFor 的装备名可以来自装备栏或棋子身上的装备；buyPriority 不要求先出现；没有把握就返回空数组。
 仅输出一个 JSON 对象，不要 Markdown，不新增字段。按示例填写全部字段，round 原样复制输入值。
-不选阵容、不升级、不搜牌分别用 lineupId、targetLevel、rollGoldFloor 的 null 表示。不升级时 levelGoldFloor 填 50。金币底线为 0–50 整数；maxRolls 为 0–8 整数，不搜牌时填 0。reason 为不超过 120 字的简短中文理由。`;
+不选阵容、不升级、不搜牌分别用 lineupId、targetLevel、rollGoldFloor 的 null 表示。不升级时 levelGoldFloor 填 50。金币底线为 0–50 整数；maxRolls 为 0–20 整数（常规 0–8），不搜牌时填 0。reason 为不超过 120 字的简短中文理由。`;
+
+/** 当前赛季 4/5 费棋子，供云端在梭哈高费时点名 */
+function highCostChampionHint(): string {
+    const names = Object.entries(getCurrentChessData() as Record<string, {price: number; attackRange: number}>)
+        // attackRange 为 0 的是锻造器/野怪等特殊单位，不会出现在商店
+        .filter(([, unit]) => unit.attackRange > 0 && unit.price >= 4)
+        .map(([name, unit]) => `${name}(${unit.price}费)`);
+    return names.length > 0 ? `当前赛季高费棋子：${names.join('、')}。` : '';
+}
 
 function cloudPlanPrompt(observation: CloudObservation): string {
-    const {round, gold, level, lockedLineupId, lineups} = observation;
+    const {round, gold, level, lineups, currentLineupId} = observation;
     const upgrade = level === null || gold === null || level >= 9
         ? '本回合 targetLevel 填 null。'
-        : `本回合 targetLevel 只能填 ${level + 1} 或 null。`;
+        : `本回合 targetLevel 填大于 ${level}、不超过 9 的整数（常规 ${level + 1}，转九五可填 9），或 null。`;
     const roll = gold === null ? '金币未知，rollGoldFloor 填 null，maxRolls 填 0。' : '';
-    const lineup = lockedLineupId !== null || lineups.length === 0 ? '已锁阵或无候选阵容，lineupId 填 null。' : '';
+    const lineup = lineups.length === 0 ? '没有候选阵容，lineupId 填 null。'
+        : currentLineupId === null ? '当前还没有阵容，lineupId 必须填 lineups 中一个 id。'
+            : 'lineupId 填 lineups 中任一 id，或 null 表示沿用当前阵容。';
     const example: CloudPlan = {round, lineupId: null, targetLevel: null, levelGoldFloor: 50, rollGoldFloor: null,
-        maxRolls: 0, buyPriority: [], positioning: [], equipFor: [], reason: '暂时保留经济'};
-    return `${S19_SYSTEM_PROMPT}\n${upgrade}${roll}${lineup}\nbuyPriority/positioning/equipFor 只能使用输入里出现过的名字，不确定就返回空数组。\n示例 JSON（仅示范格式，请根据本回合局势填写）：${JSON.stringify(example)}`;
+        maxRolls: 0, highCostRoll: false, buyPriority: [], positioning: [], equipFor: [], reason: '暂时保留经济'};
+    return `${S19_SYSTEM_PROMPT}\n${upgrade}${roll}${lineup}${highCostChampionHint()}\n` +
+        `buyPriority 只使用当前赛季真实存在的棋子名；positioning/equipFor 只能使用输入里出现过的名字，不确定就返回空数组。\n` +
+        `示例 JSON（仅示范格式，请根据本回合局势填写）：${JSON.stringify(example)}`;
 }
 
 export const S19_AUGMENT_PROMPT = `你是 S19「棱彩音乐盛典」云顶之弈的海克斯选择大脑。输入是本回合识别到的阵容、棋盘、备战席、装备、经济和三个海克斯候选 augmentOptions。
@@ -137,6 +154,17 @@ function knownUnits(observation: CloudObservation): Set<string> {
     return units;
 }
 
+/**
+ * 买牌优先可用的棋子名：本回合出现过的棋子 + 当前赛季全部棋子
+ * @description buyPriority 指向的是“想买的牌”，不必先出现在商店里；
+ *              允许云端点名还没刷到的高费棋子，梭哈时才能真正转阵容。
+ */
+function purchasableUnits(visible: Set<string>): Set<string> {
+    const units = new Set(visible);
+    for (const name of Object.keys(getCurrentChessData())) units.add(name);
+    return units;
+}
+
 function planStringList(value: unknown, allowed: Set<string>, max: number, field: string): string[] {
     if (value === undefined || value === null) return [];
     if (!Array.isArray(value)) throw new Error(`${field} 必须是数组`);
@@ -187,41 +215,45 @@ function planEquipFor(value: unknown, units: Set<string>, items: Set<string>): C
 }
 
 export function readCloudPlan(raw: unknown, observation: CloudObservation): CloudPlan {
-    const allowedKeys = ['round', 'lineupId', 'targetLevel', 'levelGoldFloor', 'rollGoldFloor', 'maxRolls', 'reason',
+    const allowedKeys = ['round', 'lineupId', 'targetLevel', 'levelGoldFloor', 'rollGoldFloor', 'maxRolls', 'highCostRoll', 'reason',
         'buyPriority', 'positioning', 'equipFor'];
     if (!record(raw)) throw new Error('云端策略必须是 JSON 对象');
     if (Object.keys(raw).some(key => !allowedKeys.includes(key))) throw new Error('云端策略含有未允许的字段');
     if (raw.round !== observation.round) throw new Error('云端策略回合号（round）与当前回合不一致或缺失');
 
-    const {lineupId = null, targetLevel = null, rollGoldFloor = null, maxRolls = 0} = raw;
+    const {lineupId = null, targetLevel = null, rollGoldFloor = null, maxRolls = 0, highCostRoll = false} = raw;
     if (lineupId !== null && (typeof lineupId !== 'string' || !observation.lineups.some(lineup => lineup.id === lineupId))) {
         throw new Error('云端策略的阵容 ID（lineupId）不在候选列表中');
     }
-    if (lineupId !== null && observation.lockedLineupId !== null && lineupId !== observation.lockedLineupId) {
-        throw new Error('云端策略试图更换已锁定阵容');
-    }
     if (targetLevel !== null && (!bounded(targetLevel, 2, 9) ||
-        (observation.level !== null && targetLevel > observation.level + 1))) {
-        throw new Error('云端策略的升级目标（targetLevel）无效或超过当前等级 +1');
+        (observation.level !== null && targetLevel <= observation.level))) {
+        throw new Error('云端策略的升级目标（targetLevel）无效或没有高于当前等级');
     }
+    if (typeof highCostRoll !== 'boolean') throw new Error('云端策略的梭哈高费标记（highCostRoll）必须是布尔值');
     const upgrade = observation.level === null ? null : targetLevel;
     const levelGoldFloor = upgrade === null ? raw.levelGoldFloor ?? 50 : raw.levelGoldFloor;
     if (!bounded(levelGoldFloor, 0, 50)) throw new Error('云端策略的升级留金（levelGoldFloor）须为 0–50 的整数');
     if (rollGoldFloor !== null && !bounded(rollGoldFloor, 0, 50)) {
         throw new Error('云端策略的搜牌留金（rollGoldFloor）须为 0–50 的整数或 null');
     }
-    if (!bounded(maxRolls, 0, 8)) throw new Error('云端策略的搜牌次数（maxRolls）须为 0–8 的整数');
+    if (!bounded(maxRolls, 0, 20)) throw new Error('云端策略的搜牌次数（maxRolls）须为 0–20 的整数');
     if (maxRolls > 0 && rollGoldFloor === null) throw new Error('云端策略安排了搜牌，但未给出搜牌留金');
     const reason = typeof raw.reason === 'string' && raw.reason.length <= 240
         // eslint-disable-next-line no-control-regex -- 清理模型返回文本里的控制字符
         ? raw.reason.replace(/[\u0000-\u001f\u007f]/g, ' ').trim() : '';
     if (!reason) throw new Error('云端策略的理由（reason）缺失或格式无效');
     const units = knownUnits(observation);
+    // equipFor 里的装备可以来自装备栏，也可以已经穿在某个棋子身上（由拆卸器转移）
+    const knownItems = new Set<string>(observation.items);
+    for (const unit of [...observation.board, ...observation.bench]) {
+        for (const item of unit.items ?? []) knownItems.add(item);
+    }
     return {
-        round: observation.round, lineupId, targetLevel: upgrade, levelGoldFloor, rollGoldFloor, maxRolls, reason: reason.slice(0, 120),
-        buyPriority: planStringList(raw.buyPriority, units, 8, 'buyPriority'),
+        round: observation.round, lineupId, targetLevel: upgrade, levelGoldFloor, rollGoldFloor, maxRolls, highCostRoll,
+        reason: reason.slice(0, 120),
+        buyPriority: planStringList(raw.buyPriority, purchasableUnits(units), 8, 'buyPriority'),
         positioning: planPositioning(raw.positioning, units),
-        equipFor: planEquipFor(raw.equipFor, units, new Set(observation.items)),
+        equipFor: planEquipFor(raw.equipFor, units, knownItems),
     };
 }
 
@@ -294,5 +326,5 @@ export async function requestCloudPlan(settings: CloudSettings, apiKey: string, 
 export const CLOUD_CONNECTION_PROBE: CloudObservation = {
     round: '3-2', phase: 'planning', gold: 34, level: 5, xp: {current: 8, total: 20}, streak: null,
     playerHp: 100, playerRank: 1,
-    board: [], bench: [], shop: [], items: [], lineups: [], lockedLineupId: null,
+    board: [], bench: [], shop: [], items: [], lineups: [], currentLineupId: null,
 };

@@ -111,7 +111,13 @@ export class GameStateManager {
     private static instance: GameStateManager;
 
     /** 直接增加人口上限的装备 */
-    private static readonly TEAM_SIZE_ITEMS = new Set(['金铲铲冠冕', '自然之力']);
+    private static readonly TEAM_SIZE_ITEMS = new Set([
+        '金铲铲冠冕',      // Force of Nature / 自然之力
+        '金锅铲冠冕',      // Tactician's Ring
+        '金锅锅冠冕',      // Tactician's Scepter
+        '自然之力',
+        '群英冠冕',        // Crown of Champions（旧赛季）
+    ]);
 
     // ========== 游戏状态快照 ==========
 

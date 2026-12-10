@@ -47,13 +47,8 @@ const CAROUSEL_ROUNDS: ReadonlySet<string> = new Set(["2-4", "3-4", "4-4", "5-4"
  */
 export function parseStageStringToEnum(stageText: string): GameStageType {
     try {
-        // 清理空白字符
-        let cleanText = stageText.replace(/\s/g, "");
-
-        // 兜底修复：OCR 可能把 "1-1" 误识别为 "41-1"、"11-1" 等
-        // TFT 最多只有 7 个大阶段，所以 stage > 7 一定是误识别
-        // 常见误识别：41-1 → 1-1, 11-1 → 1-1
-        cleanText = fixMisrecognizedStage(cleanText);
+        // 清理空白、统一分隔符，并在连字符被 OCR 吃掉时拆解数字
+        const cleanText = normalizeStageText(stageText);
 
         // 匹配 "数字-数字" 格式
         const match = cleanText.match(/^(\d+)-(\d+)$/);
@@ -63,6 +58,11 @@ export function parseStageStringToEnum(stageText: string): GameStageType {
 
         const stage = parseInt(match[1]); // 大阶段 (如 2)
         const round = parseInt(match[2]); // 小回合 (如 1)
+
+        // 范围校验：大阶段 1-7；常规回合 1-7，发条鸟有 x-10
+        if (stage < 1 || stage > 7 || round < 1 || round > 10) {
+            return GameStageType.UNKNOWN;
+        }
 
         // 1) 第一阶段全部归为 EARLY_PVE
         // handleEarlyPVE() 内部会根据 round 判断：
@@ -96,12 +96,93 @@ export function parseStageStringToEnum(stageText: string): GameStageType {
 }
 
 /**
+ * 把 OCR 读到的阶段文本归一化为 "大阶段-小回合"
+ * @description 阶段和回合都是 1-9 的单个数字，所以 OCR 丢掉连字符后读成 "23" 时，
+ *              可以直接拆成 "2-3"。这是最常见的一种失败，不能只靠“格式不对就重试”。
+ */
+export function normalizeStageText(raw: string): string {
+    let text = (raw ?? '').trim();
+    if (!text) return '';
+
+    // 全角数字/横线也统一成半角，Tesseract 偶尔会输出全角字符
+    text = text.replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+    // 常见横线 / 分隔符统一成 "-"；点、逗号、冒号也经常是连字符被 OCR 读歪
+    text = text.replace(/[－—–−_·•.,:;]/g, '-');
+    // 去掉其它噪声，只保留数字和连字符
+    text = text.replace(/[^\d-]/g, '');
+    // 去掉首尾和重复的连字符
+    text = text.replace(/-+/g, '-').replace(/^-|-$/g, '');
+    if (!text) return '';
+
+    // 标准格式：先按现有规则修复 stage 多读一位的情况（41-1 → 1-1）
+    if (/^\d+-\d+$/.test(text)) {
+        return fixMisrecognizedStage(text);
+    }
+
+    // 连字符被吃掉：23 → 2-3、13 → 1-3、77 → 7-7
+    const digits = text.replace(/-/g, '');
+    if (/^\d{2}$/.test(digits)) {
+        return `${digits[0]}-${digits[1]}`;
+    }
+
+    return text;
+}
+
+/**
  * 验证阶段字符串格式是否有效
  * @param text 待验证的字符串
- * @returns 是否为有效的阶段格式 (如 "2-1")
+ * @returns 是否为有效的阶段格式 (如 "2-1"；"21" 也会先拆成 "2-1")
  */
 export function isValidStageFormat(text: string): boolean {
-    return /^\d+\s*[-]\s*\d+$/.test(text.trim());
+    const normalized = normalizeStageText(text);
+    const match = normalized.match(/^(\d+)-(\d+)$/);
+    if (!match) return false;
+    const stage = parseInt(match[1], 10);
+    const round = parseInt(match[2], 10);
+    // 常规赛制大阶段最多到 7；回合最多到 7，发条鸟有 x-10，所以放宽到 10
+    return stage >= 1 && stage <= 7 && round >= 1 && round <= 10;
+}
+
+/**
+ * 阶段文字缺了一位时，结合上一阶段把它补回来
+ * @param rawText OCR 读到的残缺文本（通常只剩一个数字）
+ * @param previous 上一次确认过的阶段，如 { stage: 2, round: 7 }
+ * @returns 补全后的阶段；无法可靠推断时返回空字符串
+ *
+ * @description 常见情况：
+ * - 上一回合 2-3，OCR 只读到 "4" → 2-4（同一阶段顺延）
+ * - 上一回合 2-3，OCR 只读到 "2" 或 "3" → 保持 2-3（残留的是大阶段/回合数字，不猜）
+ * - 上一回合 2-7，OCR 只读到 "1" → 3-1（阶段末尾进入下一阶段）
+ * - 其它无法判断的情况一律返回空串，交给下一次 OCR
+ */
+export function reconstructMissingStagePart(
+    rawText: string,
+    previous: { stage: number; round: number } | null,
+): string {
+    if (!previous) return '';
+    if (previous.stage < 1 || previous.stage > 7 || previous.round < 1 || previous.round > 10) return '';
+
+    const digits = normalizeStageText(rawText).replace(/\D/g, '');
+    if (!/^\d$/.test(digits)) return '';
+
+    const digit = parseInt(digits, 10);
+    if (digit < 1 || digit > 9) return '';
+
+    const previousText = `${previous.stage}-${previous.round}`;
+
+    // 残留的是大阶段数字：丢的是回合数字，不猜，保持当前阶段
+    if (digit === previous.stage) return previousText;
+    // 残留的是当前回合数字：视为同一回合
+    if (digit === previous.round) return previousText;
+    // 同一阶段内顺延
+    if (digit > previous.round) return `${previous.stage}-${digit}`;
+    // 阶段末尾（x-6/x-7）读到回合 1，推断进入下一阶段。
+    // 上一可信阶段必须在很短时间内，所以正常情况下新的阶段只会从 x-1 开始。
+    if (previous.stage >= 2 && previous.stage < 7 && previous.round >= 6 && digit === 1) {
+        return `${previous.stage + 1}-1`;
+    }
+
+    return '';
 }
 
 /**

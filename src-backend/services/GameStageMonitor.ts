@@ -24,10 +24,11 @@
 
 import { EventEmitter } from 'events';
 import { tftOperator } from '../TftOperator';
-import { GameStageType, GameStageResult } from '../TFTProtocol';
+import { GameStageType, GameStageResult, TFTMode } from '../TFTProtocol';
 import { combatPhaseTextRegion } from '../TFTProtocolS18';
 import { logger } from '../utils/Logger';
-import { ocrService, OcrWorkerType, screenCapture } from '../tft';
+import { settingsStore } from '../utils/SettingsStore';
+import { ocrService, OcrWorkerType, screenCapture, normalizeStageText, reconstructMissingStagePart, parseStageStringToEnum } from '../tft';
 import { inGameApi, InGameApiEndpoints } from '../lcu/InGameApi';
 
 
@@ -104,6 +105,13 @@ export class GameStageMonitor extends EventEmitter {
     /** 当前阶段类型（如 PVE、PVP、CAROUSEL 等） */
     public currentStageType: GameStageType = GameStageType.UNKNOWN;
 
+    /**
+     * 阶段单调校验：倒退或一次跳两个大阶段的识别结果先不采信，
+     * 连续多次读到同一个结果才认为是真实阶段（例如前一次被误读吓高后需要恢复）。
+     */
+    private pendingStageText = '';
+    private pendingStageCount = 0;
+
     /** 发条鸟模式：isDead 轮询定时器 */
     private deadPollTimer: NodeJS.Timeout | null = null;
 
@@ -146,15 +154,24 @@ export class GameStageMonitor extends EventEmitter {
 
         logger.info(`[GameStageMonitor] 启动阶段轮询，间隔: ${interval}ms`);
 
-        // 立即执行一次检测
-        this.checkStage();
+        // 立即执行一次检测（同样占用 guardedPoll，避免和第一次轮询叠加）
+        this.guardedPoll = this.checkStage()
+            .catch(() => undefined)
+            .finally(() => { this.guardedPoll = null; });
 
         // 启动定时轮询
         const generation = ++this.pollGeneration;
         const tick = () => {
-            if (!captureAllowed) { void this.checkStage(); return; }
+            // 不论有没有 captureAllowed，都不允许上一轮阶段识别还没结束就叠加下一轮；
+            // 阶段 OCR 失败重试可能超过 1 秒，叠加会加重 OCR 负担并放大误判。
             if (this.guardedPoll) return;
             const isCurrent = () => this.pollGeneration === generation;
+            if (!captureAllowed) {
+                this.guardedPoll = this.checkStage(isCurrent)
+                    .catch(() => undefined)
+                    .finally(() => { this.guardedPoll = null; });
+                return;
+            }
             this.guardedPoll = captureAllowed().then(async allowed => {
                 if (allowed && isCurrent()) await this.checkStage(isCurrent, captureAllowed);
             }).catch(() => undefined).finally(() => { this.guardedPoll = null; });
@@ -197,6 +214,8 @@ export class GameStageMonitor extends EventEmitter {
         this.isFighting = false;
         this.stageSeenAt = 0;
         this.currentStageType = GameStageType.UNKNOWN;
+        this.pendingStageText = '';
+        this.pendingStageCount = 0;
         logger.info('[GameStageMonitor] 状态已重置');
     }
 
@@ -284,7 +303,27 @@ export class GameStageMonitor extends EventEmitter {
             // 1. 获取当前游戏阶段
             const stageResult: GameStageResult = await tftOperator.getGameStage();
             if (!isCurrent() || (captureAllowed && !await captureAllowed()) || !isCurrent()) return;
-            const { type, stageText } = stageResult;
+
+            // OCR 可能把 "2-3" 读成 "23"，统一拆解后再比较/派发事件
+            let stageText = normalizeStageText(stageResult.stageText);
+            let type = stageResult.type;
+
+            // 只剩一位数字时，结合当前阶段做缺位重建（TFT 后端已尝试过，这里再兜一层）。
+            // 发条鸟是 x-10 制，规则不同，不做缺位推断。
+            const clockworkMode = settingsStore.get('tftMode') === TFTMode.CLOCKWORK_TRAILS;
+            if (!clockworkMode && !/^\d+-\d+$/.test(stageText)) {
+                const repaired = reconstructMissingStagePart(
+                    stageText,
+                    this.stage > 0 ? { stage: this.stage, round: this.round } : null,
+                );
+                if (repaired) {
+                    logger.info(
+                        `[GameStageMonitor] 阶段缺位重建: "${stageResult.stageText}" -> ${repaired}`
+                    );
+                    stageText = repaired;
+                    type = parseStageStringToEnum(repaired);
+                }
+            }
 
             // 2. 如果无法识别，跳过本次检测
             if (type === GameStageType.UNKNOWN || !stageText) {
@@ -299,13 +338,46 @@ export class GameStageMonitor extends EventEmitter {
                 const parsed = this.parseStageText(stageText);
 
                 if (parsed) {
+                    const { stage, round } = parsed;
+
+                    // 3.1 阶段单调校验：不允许倒退，也不允许一次跳两个大阶段；
+                    //     进入下一阶段时要求回合为 1（或当前已经在阶段末尾），
+                    //     否则可能是把大阶段数字读错了。单次不采信，连续 3 次才接受。
+                    if (this.stage > 0) {
+                        const previousOrder = this.stage * 100 + this.round;
+                        const nextOrder = stage * 100 + round;
+                        const backward = nextOrder < previousOrder;
+                        const stageJump = stage - this.stage;
+                        const tooFarForward = stageJump > 1;
+                        const earlyJump = stageJump === 1 && round !== 1 && this.round < 6;
+                        if (backward || tooFarForward || earlyJump) {
+                            if (stageText === this.pendingStageText) {
+                                this.pendingStageCount++;
+                            } else {
+                                this.pendingStageText = stageText;
+                                this.pendingStageCount = 1;
+                            }
+                            if (this.pendingStageCount < 3) {
+                                logger.warn(
+                                    `[GameStageMonitor] 忽略疑似误识别的阶段: ${stageText} ` +
+                                    `(当前 ${this.stageText}，${backward ? '倒退' : '跳阶段'})`
+                                );
+                                return;
+                            }
+                            logger.warn(
+                                `[GameStageMonitor] 连续 ${this.pendingStageCount} 次读到 ${stageText}，接受为真实阶段`
+                            );
+                        }
+                        this.pendingStageText = '';
+                        this.pendingStageCount = 0;
+                    }
+
                     let fighting = false;
                     if (captureAllowed) {
                         const nativePhase = await tftOperator.getNativePhase();
                         fighting = nativePhase !== null ? nativePhase === 'combat' : await this.detectCombatPhaseText();
                     }
                     if (!isCurrent() || (captureAllowed && !await captureAllowed()) || !isCurrent()) return;
-                    const { stage, round } = parsed;
 
                     // 判断是否进入新的大阶段
                     const isNewStage = stage !== this.stage;
@@ -324,6 +396,8 @@ export class GameStageMonitor extends EventEmitter {
                     this.stage = stage;
                     this.round = round;
                     this.currentStageType = type;  // 更新当前阶段类型
+                    // 只有被单调校验接受的阶段才写回 TftOperator 缓存，供缺位重建使用
+                    tftOperator.acceptStage(stageText);
 
                     // 新回合开始时，重置战斗状态（默认是准备阶段）
                     this.isFighting = fighting;
@@ -336,6 +410,10 @@ export class GameStageMonitor extends EventEmitter {
                     this.emit('stageChange', event);
                     if (captureAllowed && fighting) this.emit('fightingStart');
                 }
+            } else {
+                // 读到和当前一致的阶段，说明状态正常，清空“疑似误读”的连续计数
+                this.pendingStageText = '';
+                this.pendingStageCount = 0;
             }
 
             // 4. 检测战斗阶段（检测"战斗环节"文字）
@@ -352,8 +430,8 @@ export class GameStageMonitor extends EventEmitter {
      * @returns 解析结果，包含 stage 和 round，解析失败返回 null
      */
     private parseStageText(stageText: string): { stage: number; round: number } | null {
-        // 匹配 "数字-数字" 格式
-        const match = stageText.match(/^(\d+)-(\d+)$/);
+        // 匹配 "数字-数字" 格式；"23" 这类丢失连字符的 OCR 结果先拆成 "2-3"
+        const match = normalizeStageText(stageText).match(/^(\d+)-(\d+)$/);
         if (!match) {
             // 特殊模式（如 clockwork）暂不处理
             logger.debug(`[GameStageMonitor] 无法解析阶段文本: "${stageText}"`);
@@ -369,6 +447,12 @@ export class GameStageMonitor extends EventEmitter {
             const fixedStage = parseInt(match[1].slice(-1), 10);
             logger.info(`[GameStageMonitor] 修正阶段误识别: "${stageText}" → "${fixedStage}-${round}"`);
             stage = fixedStage;
+        }
+
+        // 范围兜底：大阶段 1-7；常规回合 1-7，发条鸟有 x-10
+        if (stage < 1 || stage > 7 || round < 1 || round > 10) {
+            logger.warn(`[GameStageMonitor] 阶段超出范围，忽略: "${stageText}"`);
+            return null;
         }
 
         return { stage, round };
