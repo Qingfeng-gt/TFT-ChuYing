@@ -51,8 +51,8 @@ export interface GameStateSnapshot {
     currentXp: number;
     /** 升级所需经验值 */
     totalXp: number;
-    /** 当前金币 */
-    gold: number;
+    /** 当前金币，HUD 未能确认时为 null */
+    gold: number | null;
     /** 快照时间戳 */
     timestamp: number;
 }
@@ -191,7 +191,7 @@ export class GameStateManager {
         logger.info(
             `[GameStateManager] 快照更新完成: ` +
             `备战席 ${benchOccupied}/9 (识别 ${benchCount}), 棋盘 ${occupiedCount}/28 (识别 ${boardCount}), 商店 ${shopCount}/5, ` +
-            `装备 ${data.equipments.length} 件, 等级 Lv.${data.level}, 金币 ${data.gold}`
+            `装备 ${data.equipments.length} 件, 等级 Lv.${data.level}, 金币 ${data.gold ?? '未知'}`
         );
         if (occupiedCount > boardCount) {
             logger.warn(`[GameStateManager] 棋盘有 ${occupiedCount - boardCount} 个棋子未识别出身份；人口按占位 ${occupiedCount} 计算`);
@@ -224,7 +224,7 @@ export class GameStateManager {
             level: this.currentLevel,
             currentXp: 0,
             totalXp: 0,
-            gold: 0,
+            gold: null,
             timestamp: Date.now(),
         };
     }
@@ -327,10 +327,14 @@ export class GameStateManager {
 
     /**
      * 获取当前金币
-     * @returns 金币数量，如果快照不存在返回 0
+     * @returns 可用于预算比较的金币数量，未知时按 0 可花计算
      */
     public getGold(): number {
         return this.snapshot?.gold ?? 0;
+    }
+
+    public getKnownGold(): number | null {
+        return this.snapshot?.gold ?? null;
     }
 
     /**
@@ -678,6 +682,18 @@ export class GameStateManager {
     }
 
     /**
+     * 用画面重新扫描到的备战席占位覆盖本地记录
+     * @description 只更新"哪些格子有东西"，不重新识别每个棋子。
+     *              购买失败（备战席实际已满）时用它修正本地对空位的误判，
+     *              避免连续点击商店却一直买不下来。
+     */
+    public updateBenchOccupiedSlots(slots: BenchLocation[]): void {
+        if (!this.snapshot) return;
+        this.snapshot.benchOccupiedSlots = [...slots];
+        logger.debug(`[GameStateManager] 备战席占位更新: ${slots.join(', ') || '无'}`);
+    }
+
+    /**
      * 用详情面板读到的装备列表覆盖棋盘单位
      * @description 穿戴/合成后以游戏实际详情为准，避免手动增删导致状态错误
      */
@@ -909,7 +925,8 @@ export class GameStateManager {
         }
 
         const oldGold = this.snapshot.gold;
-        this.snapshot.gold = Math.max(0, this.snapshot.gold - amount);
+        if (oldGold === null) return;
+        this.snapshot.gold = Math.max(0, oldGold - amount);
 
         logger.debug(`[GameStateManager] 金币扣减: ${oldGold} - ${amount} = ${this.snapshot.gold}`);
     }
@@ -920,7 +937,12 @@ export class GameStateManager {
      * @description 从屏幕识别金币后更新，比 deductGold 更准确
      *              因为某些海克斯强化会让刷新免费或打折
      */
-    public updateGold(gold: number): void {
+    public creditGold(amount: number): void {
+        const gold = this.getKnownGold();
+        if (gold !== null) this.updateGold(gold + amount);
+    }
+
+    public updateGold(gold: number | null): void {
         if (!this.snapshot) {
             logger.warn("[GameStateManager] 快照不存在，无法更新金币");
             return;
@@ -930,7 +952,7 @@ export class GameStateManager {
         this.snapshot.gold = gold;
 
         if (oldGold !== gold) {
-            logger.debug(`[GameStateManager] 金币更新: ${oldGold} → ${gold}`);
+            logger.debug(`[GameStateManager] 金币更新: ${oldGold ?? '未知'} → ${gold ?? '未知'}`);
         }
     }
 
@@ -1158,22 +1180,12 @@ export class GameStateManager {
     /**
      * 查找装备栏中指定名称的第一个装备索引
      * @param itemName 装备名称
-     * @returns 装备索引 (0..n-1)，如果未找到返回 -1
-     *
-     * @description
-     * - 这里返回的是 **equipments 数组索引**（也就是 UI 从左到右的槽位索引）。
-     * - `TftOperator.getEquipInfo()` 会过滤掉“空槽位”，并把 slot 重写为紧凑的 `SLOT_1..SLOT_n`。
-     *   因此数组索引与槽位索引保持一致，便于连续穿戴/合成时做“前移模拟”。
+     * @returns 屏幕装备槽位索引 (0..9)，如果未找到返回 -1
      */
-    public findEquipmentIndex(itemName: string): number {
-        const equipments = this.getEquipments();
-        for (let i = 0; i < equipments.length; i++) {
-            const equip = equipments[i];
-            if (equip.name === itemName) {
-                return i;
-            }
-        }
-        return -1;
+    public findEquipmentSlotIndex(itemName: string): number {
+        const slot = this.getEquipments().find(equip => equip.name === itemName)?.slot;
+        const index = Number(slot?.match(/^SLOT_(10|[1-9])$/)?.[1]) - 1;
+        return Number.isInteger(index) ? index : -1;
     }
 
 

@@ -173,7 +173,7 @@ export interface TemplateMatchResult<T = string> {
  * 战利品球等级
  * @description 对应不同颜色的战利品球
  */
-export type LootOrbType = 'normal' | 'blue' | 'gold';
+export type LootOrbType = 'normal' | 'blue' | 'gold' | 'rainbow';
 
 /**
  * 检测到的战利品球

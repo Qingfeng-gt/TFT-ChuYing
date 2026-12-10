@@ -35,6 +35,10 @@ export class EndState implements IState {
         await tftWindowLocator.restoreWindowSize();
 
         logger.info("[EndState] 海克斯科技已关闭，回到空闲状态");
+
+        // 兜底关闭每局日志文件（如果 GameRunningState 没有正常走到 cleanup）
+        logger.endGameLog();
+
         return new IdleState();
     }
 }

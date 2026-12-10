@@ -97,6 +97,17 @@ export class GameRunningState implements IState {
         const currentMode = settingsStore.get('tftMode') as TFTMode || TFTMode.NORMAL;
         logger.info(`[GameRunningState] 当前游戏模式: ${currentMode}`);
 
+        // 2.1 每局独立日志文件（设置里开启后生效）。文件里会记录所有级别日志，
+        //     方便把一整局的对局过程单独拿出来排查。
+        if (settingsStore.get('gameLogExportEnabled')) {
+            logger.startGameLog({
+                mode: currentMode,
+                brain: hexService.runBrain,
+                startedAt: new Date().toISOString(),
+            });
+            logger.info(`[GameRunningState] 本局日志文件: ${logger.getActiveGameLogPath()}`);
+        }
+
         // 2.5 根据当前模式切换英雄模板赛季（加载对应赛季的棋子名称模板）
         const seasonDir = getSeasonTemplateDirByMode(currentMode);
         await templateLoader.switchSeason(seasonDir);
@@ -275,6 +286,7 @@ export class GameRunningState implements IState {
             let stageTimeoutTimer: NodeJS.Timeout | null = null;
             let exitCheckTimer: NodeJS.Timeout | null = null;
             let isResolved = false;
+            let hasMatchFinished = false;
             /** 标记是否已经尝试过退出游戏，避免重复调用 */
             let hasTriedQuit = false;
 
@@ -390,13 +402,13 @@ export class GameRunningState implements IState {
                 // 等待 3s 让玩家看到结算画面
                 const EXIT_DELAY_MS = 3000;
                 await sleep(EXIT_DELAY_MS);
+                if (isResolved || signal.aborted) return;
                 
                 logger.info("[GameRunningState] 正在尝试关闭游戏窗口...");
 
                 // 步骤 1：直接杀掉游戏进程
                 try {
                     await this.lcuManager?.killGameProcess();
-                    logger.info("[GameRunningState] 游戏进程已被杀掉");
                 } catch (error) {
                     logger.warn(`[GameRunningState] 杀掉游戏进程失败: ${error}`);
                 }
@@ -493,7 +505,8 @@ export class GameRunningState implements IState {
              * 虚幻客户端：日志提示自己的对局已打完，加快检查结算界面
              */
             const onMatchFinished = () => {
-                if (isResolved || isClockworkMode) return;
+                if (isResolved || isClockworkMode || hasMatchFinished) return;
+                hasMatchFinished = true;
                 logger.info("[GameRunningState] 客户端日志提示对局已打完，等待结算界面出现");
                 scheduleExitCheck(EXIT_BUTTON_FAST_CHECK_INTERVAL_MS);
             };
@@ -644,5 +657,8 @@ export class GameRunningState implements IState {
         // 3. 重置游戏状态管理器
         gameStateManager.reset();
         logger.info("[GameRunningState] GameStateManager 已重置");
+
+        // 4. 结束每局日志文件
+        logger.endGameLog();
     }
 }

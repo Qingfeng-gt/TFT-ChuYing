@@ -307,6 +307,9 @@ const SettingsPage = () => {
     const [logAutoCleanThreshold, setLogAutoCleanThreshold] = useState<LogAutoCleanThreshold>(
         logStore.getThreshold()
     );
+
+    // 每局日志单独导出
+    const [gameLogExportEnabled, setGameLogExportEnabled] = useState(false);
     
     // 快捷键设置
     const [toggleHotkey, setToggleHotkey] = useState<string>('F1');
@@ -352,6 +355,10 @@ const SettingsPage = () => {
             // 加载日志阈值
             await logStore.refreshThreshold();
             setLogAutoCleanThreshold(logStore.getThreshold());
+
+            // 加载每局日志导出开关
+            const gameLogExport = await window.settings.get<boolean>('gameLogExportEnabled');
+            setGameLogExportEnabled(gameLogExport === true);
             
             // 加载快捷键设置
             const hotkey = await window.util.getToggleHotkey();
@@ -551,6 +558,22 @@ const SettingsPage = () => {
         const value = Number(e.target.value) as LogAutoCleanThreshold;
         setLogAutoCleanThreshold(value);
         await logStore.setThreshold(value);
+    };
+
+    // 切换每局日志导出
+    const handleToggleGameLogExport = async () => {
+        const newValue = !gameLogExportEnabled;
+        setGameLogExportEnabled(newValue);
+        await window.settings.set('gameLogExportEnabled', newValue);
+        toast.success(newValue ? '已开启每局日志导出' : '已关闭每局日志导出');
+    };
+
+    // 打开每局日志文件夹
+    const handleOpenGameLogDir = async () => {
+        const result = await window.lineup.openGameLogDir();
+        if (result?.error) {
+            toast.error(`打开日志文件夹失败：${result.error}`);
+        }
     };
 
     // 点击备份按钮的逻辑
@@ -1028,8 +1051,8 @@ const SettingsPage = () => {
                             <p>当日志数量超过阈值时，自动删除一半的旧日志以节省内存。</p>
                         </SettingText>
                     </SettingInfo>
-                    <SelectWrapper 
-                        value={logAutoCleanThreshold} 
+                    <SelectWrapper
+                        value={logAutoCleanThreshold}
                         onChange={handleLogThresholdChange}
                     >
                         <option value={0}>从不</option>
@@ -1038,6 +1061,33 @@ const SettingsPage = () => {
                         <option value={500}>500 条</option>
                         <option value={1000}>1000 条</option>
                     </SelectWrapper>
+                </SettingItem>
+
+                <SettingItem>
+                    <SettingInfo>
+                        <SettingText>
+                            <h3>每局日志单独导出</h3>
+                            <p>
+                                开启后，每一局的完整日志（包含详细级别）会单独保存为一个文件，方便调试对局问题。
+                                文件保留最近 50 个。
+                            </p>
+                        </SettingText>
+                    </SettingInfo>
+                    <ToggleSwitch onClick={handleToggleGameLogExport}>
+                        <ToggleSlider $isOn={gameLogExportEnabled} />
+                    </ToggleSwitch>
+                </SettingItem>
+
+                <SettingItem>
+                    <SettingInfo>
+                        <SettingText>
+                            <h3>打开日志文件夹</h3>
+                            <p>查看已导出的每局日志文件。</p>
+                        </SettingText>
+                    </SettingInfo>
+                    <ActionButton onClick={handleOpenGameLogDir}>
+                        打开文件夹
+                    </ActionButton>
                 </SettingItem>
             </SettingsCard>
 

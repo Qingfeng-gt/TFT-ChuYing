@@ -552,6 +552,13 @@ export const hexRefreshSlot = {
     SLOT_2: { x: 640, y: 570 },
     SLOT_3: { x: 913, y: 570 },
 }
+//  刷新按钮的完整区域（用于按颜色判断“有没有刷新机会”；
+//  有次数时按钮是金色/黄色，次数用完会变暗）
+export const hexRefreshButtonRegions = {
+    SLOT_1: { leftTop: { x: 330, y: 552 }, rightBottom: { x: 405, y: 590 } },
+    SLOT_2: { leftTop: { x: 603, y: 552 }, rightBottom: { x: 678, y: 590 } },
+    SLOT_3: { leftTop: { x: 876, y: 552 }, rightBottom: { x: 951, y: 590 } },
+}
 //  刷新按钮右下角的剩余次数（S18 1280x720 实测）
 export const hexRefreshCountRegions = {
     SLOT_1: { leftTop: { x: 368, y: 560 }, rightBottom: { x: 396, y: 588 } },
