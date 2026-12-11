@@ -17,9 +17,19 @@ target_compile_definitions(tft-vision PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_ME
 target_include_directories(tft-vision SYSTEM PRIVATE "${ORT_INCLUDE_DIR}" "${JSON_INCLUDE_DIR}")
 target_link_libraries(tft-vision PRIVATE d3d11 dxgi windowscodecs ole32 gdi32 user32 crypt32)
 
+# 棋盘 / 备战席棋子占位检测（YOLO11n + ONNX Runtime CPU）
+add_executable(board-pilot board_pilot.cpp image.cpp)
+target_compile_features(board-pilot PRIVATE cxx_std_17)
+target_compile_definitions(board-pilot PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 ORT_API_MANUAL_INIT)
+target_include_directories(board-pilot SYSTEM PRIVATE "${ORT_INCLUDE_DIR}" "${JSON_INCLUDE_DIR}")
+target_link_libraries(board-pilot PRIVATE d3d11 dxgi windowscodecs ole32 gdi32 user32 crypt32)
+
 if(MSVC)
     target_compile_options(tft-vision PRIVATE /W4 /utf-8 /EHsc)
+    target_compile_options(board-pilot PRIVATE /W4 /utf-8 /EHsc)
 elseif(MINGW)
     target_compile_options(tft-vision PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(board-pilot PRIVATE -Wall -Wextra -Wpedantic)
     target_link_options(tft-vision PRIVATE -municode -static)
+    target_link_options(board-pilot PRIVATE -municode -static)
 endif()

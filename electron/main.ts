@@ -2,6 +2,7 @@
 import './user-data-migration.ts';
 import {app, BrowserWindow, ipcMain, shell, net, dialog, screen} from 'electron'
 import { registerAiIpc } from './ai-ipc';
+import { registerDataCollectionIpc } from './collector-ipc';
 import 'source-map-support/register';
 import path from "path";
 import fs from "fs";
@@ -145,6 +146,7 @@ let win: BrowserWindow | null
 /** 游戏浮窗窗口实例（游戏运行时在右侧显示对局信息） */
 let overlayWindow: BrowserWindow | null = null
 let aiLab: ReturnType<typeof registerAiIpc> | undefined;
+let dataCollection: ReturnType<typeof registerDataCollectionIpc> | undefined;
 let pendingLegacyDebug = 0;
 
 // 当前注册的挂机切换快捷键（用于更新时先注销旧的）
@@ -477,6 +479,7 @@ function createWindow() {
     //  关闭窗口的时候，保存窗口状态并退出应用
     win.on("close", () => {
         aiLab?.stop();
+        void dataCollection?.close();
         // 保存窗口最大化状态
         settingsStore.set("window.isMaximized", win!.isMaximized())
         
@@ -484,7 +487,10 @@ function createWindow() {
         // （不使用 hide 隐藏到托盘的行为）
         app.quit()
     })
-    win.webContents.on('render-process-gone', () => aiLab?.stop());
+    win.webContents.on('render-process-gone', () => {
+        aiLab?.stop();
+        void dataCollection?.close();
+    });
 
     // Test active push message to Renderer-process.
     win.webContents.on('did-finish-load', () => {
@@ -541,6 +547,7 @@ app.on('activate', () => {
 // 在应用退出前，停止全局快捷键管理器，并检查是否需要还原游戏窗口大小
 app.on('will-quit', async (event) => {
     aiLab?.close();
+    await dataCollection?.close();
 
     // 关闭每局日志文件（退出时兜底，正常结束对局时 GameRunningState 已经关闭）
     logger.endGameLog();
@@ -678,6 +685,7 @@ app.whenReady().then(async () => {
     analyticsManager.init(is.dev);
 
     aiLab = registerAiIpc(() => win, () => hexService.isRunning || pendingLegacyDebug > 0);
+    dataCollection = registerDataCollectionIpc(() => win);
     createWindow()  //  创建窗口
     init()  //  执行LCU相关函数
     registerHandler()

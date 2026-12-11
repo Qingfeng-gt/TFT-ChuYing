@@ -18,11 +18,11 @@ export interface NativeVisionPaths {
     nativeExe: string;
     /** PP-OCR 模型目录 */
     models: string;
-    /** 推理 provider / 截图后端等选项（与 AI 模拟共用 ai-lab 配置） */
+    /** 推理 provider / 截图后端等选项（与离线识别实验共用 ai-lab 配置） */
     options: AiOptions;
 }
 
-/** 原生识别读取的 electron-store（和 AI 模拟共用） */
+/** 原生识别读取的 electron-store（与离线识别实验共用） */
 function store() {
     return new Store<{ options: AiOptions; paths: AiSelections }>({
         name: 'ai-lab',

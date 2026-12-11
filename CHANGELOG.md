@@ -1,5 +1,21 @@
 # 更新日志
 
+## [Unreleased]
+
+### 识别试验合并
+
+- 将 `TFT-Vision-Screenshot-Lab` 的棋盘占位检测链路精简合并到主工程：`native/vision/board_pilot.cpp`、CMake `board-pilot` 目标、`friendly_unit` ONNX、750×390 ROI 数据集、训练 / 评估脚本和留出真值。
+- 数据采集默认输出改为主工程 `collected/`；检测器模型和几何配置直接读取 `native/vision/board/`，不再依赖同级试验目录。
+- 未合并 full-state、shop-pilot、`deps` 和实验截图；结论见 `docs/VISION_RESEARCH.md`。
+
+### 数据采集
+
+- 新增首页「数据采集」模式：边玩边截取 TFT 客户区，调用 `friendly_unit` YOLO 占位模型，保存整帧、棋盘/备战席槽位裁图和装备图标。
+- 结合原版识别缓存写入棋子身份、星级、装备等弱标签；YOLO 漏检、身份未知和无法落格的预测单独写入困难样本。
+- 同一阵面在冷却时间内只保存一次；没有检测到己方棋子时不写盘。
+- 新增 `npm run data:export`，把采集素材整理成棋子 / 装备分类训练目录。
+- 移除首页开发者「AI 模拟」入口和相关设置。
+
 ## [1.0.0] - 2026-12-11
 
 首个正式版。

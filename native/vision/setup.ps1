@@ -26,7 +26,10 @@ function Get-Asset([string] $Name, [string] $Uri, [string] $Sha256) {
 
 function Expand-Asset([string] $File, [string] $Target) {
     New-Item -ItemType Directory -Force -Path $Target | Out-Null
-    tar.exe -xf $File -C $Target
+    # 明确使用 Windows 自带 bsdtar，避免 PATH 里的 GNU tar 把 D: 当成远程主机
+    $tar = Join-Path $env:SystemRoot 'System32/tar.exe'
+    if (!(Test-Path -LiteralPath $tar)) { $tar = 'tar.exe' }
+    & $tar -xf $File -C $Target
     if ($LASTEXITCODE -ne 0) { throw "Cannot extract: $File" }
 }
 
@@ -53,20 +56,31 @@ if ($Runtime -eq 'directml') {
     $ortLib = Join-Path $ortRoot 'lib'
 }
 
-$config = @('-S', $PSScriptRoot, '-B', (Join-Path $state "build-$Runtime"), "-DORT_INCLUDE_DIR=$ortInclude",
+$build = Join-Path $state "build-native-$Runtime"
+$config = @('-S', $PSScriptRoot, '-B', $build, "-DORT_INCLUDE_DIR=$ortInclude",
     "-DJSON_INCLUDE_DIR=$(Split-Path -Parent $json)", '-DCMAKE_BUILD_TYPE=Release')
 if ($Ninja) { $config += @('-G', 'Ninja', "-DCMAKE_MAKE_PROGRAM=$Ninja") }
 else { $config += @('-A', 'x64') }
 if ($CxxCompiler) { $config += "-DCMAKE_CXX_COMPILER=$CxxCompiler" }
 & cmake @config
 if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
-$build = Join-Path $state "build-$Runtime"
 & cmake --build $build --config Release
 if ($LASTEXITCODE -ne 0) { throw 'CMake build failed' }
 
 $exe = Join-Path $build 'Release/tft-vision.exe'
 if (!(Test-Path -LiteralPath $exe)) { $exe = Join-Path $build 'tft-vision.exe' }
 Copy-Item -LiteralPath $exe -Destination $bin -Force
+
+$boardExe = Join-Path $build 'Release/board-pilot.exe'
+if (!(Test-Path -LiteralPath $boardExe)) { $boardExe = Join-Path $build 'board-pilot.exe' }
+if (Test-Path -LiteralPath $boardExe) {
+    Copy-Item -LiteralPath $boardExe -Destination $bin -Force
+    $boardDir = Join-Path $state 'board'
+    New-Item -ItemType Directory -Force -Path $boardDir | Out-Null
+    Copy-Item -LiteralPath $boardExe -Destination $boardDir -Force
+    Copy-Item -Path (Join-Path $ortLib '*.dll') -Destination $boardDir -Force
+} else { Write-Warning 'board-pilot.exe not built; run setup-board-detector.ps1' }
+
 Copy-Item -Path (Join-Path $ortLib '*.dll') -Destination $bin -Force
 Set-Content -LiteralPath (Join-Path $state 'selected-runtime.txt') -Encoding ascii -Value $Runtime -NoNewline
 Write-Host "Engine: $(Join-Path $bin 'tft-vision.exe')"

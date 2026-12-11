@@ -46,3 +46,15 @@ public/GameConfig/TFTUserConfig/*
 # 调试工具输出的本地截图
 public/resources/debug/tft_window_snapshots/
 public/resources/debug/stage_snapshots/
+
+# 数据采集导出的训练素材
+dataset-export/
+
+# 数据采集原始会话
+collected/
+
+# 棋盘检测训练输出 / 缓存
+native/vision/board/runs/
+native/vision/board/.ultralytics/
+native/vision/board/dataset/.resolved.yaml
+native/vision/board/eval/results/

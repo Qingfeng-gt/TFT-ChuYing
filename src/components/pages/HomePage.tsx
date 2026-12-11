@@ -17,7 +17,7 @@ import {ThemeType} from "../../styles/theme.ts";
 import {hextechButtonGhost, hextechPanel, hextechPanelSeeThrough} from "../../styles/hextech.ts";
 import {RoutePath} from '../../constants/routes';
 import {useAiLab} from '../../hooks/useAiLab';
-import {AiActivity, AiActivityStatus} from '../AiLabPanel';
+import {DataCollectionPanel} from '../DataCollectionPanel';
 import {AiTakeoverPanel} from '../AiTakeoverPanel';
 import {LogPanel} from "../LogPanel.tsx";
 import {usePageActive} from "../../hooks/usePageActive";
@@ -745,14 +745,9 @@ export const HomePage = () => {
     const isPageActive = usePageActive();
     const ai = useAiLab();
     const [isRunning, setIsRunning] = useState(false);
-    // 开发者选项：AI 模拟只在打开调试页面后显示
-    const [devMode, setDevMode] = useState(false);
     // 当前挂机大脑：原版本地策略 / AI 接管
     const [runBrain, setRunBrain] = useState<'legacy' | 'ai'>('legacy');
-    const showSimulation = ai.simBusy || (devMode && !isRunning && ai.view === 'ai');
-    const showAi = showSimulation;
-    const showTakeover = !showAi && runBrain === 'ai';
-    const showAiSettings = showSimulation || showTakeover;
+    const showTakeover = runBrain === 'ai';
     const [summonerInfo, setSummonerInfo] = useState<SummonerInfo | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     // 新增：跟踪 LCU 连接状态
@@ -870,9 +865,8 @@ export const HomePage = () => {
             const running = await window.hex.getStatus();
             setIsRunning(running);
 
-            // 开发者选项 + 挂机大脑（AI 接管 / 原版策略）
+            // 挂机大脑（AI 接管 / 原版策略）
             await settingsStore.init();
-            setDevMode(settingsStore.getShowDebugPage());
             setRunBrain(settingsStore.getRunBrain());
 
             // 获取 TFT 游戏模式
@@ -964,7 +958,6 @@ export const HomePage = () => {
         // 订阅 settingsStore 的变化，实时更新统计数据
         const unsubscribe = settingsStore.subscribe(() => {
             setStatistics(settingsStore.getStatistics());
-            setDevMode(settingsStore.getShowDebugPage());
             setRunBrain(settingsStore.getRunBrain());
         });
 
@@ -1073,7 +1066,7 @@ export const HomePage = () => {
     const needsLineup = tftMode !== TFTMode.CLOCKWORK_TRAILS;
 
     /** AI 接管是否可用：目前只支持当前主赛季的匹配和排位 */
-    const aiTakeoverActive = !showAi && runBrain === 'ai';
+    const aiTakeoverActive = runBrain === 'ai';
     const takeoverModeReady = tftMode === TFTMode.NORMAL || tftMode === TFTMode.RANK;
 
     /** 切换挂机大脑（原版 / AI 接管），同时把选择持久化给 F1 快捷键使用 */
@@ -1232,19 +1225,10 @@ export const HomePage = () => {
         : (aiTakeoverActive && (!ai.ready || ai.request !== null)) ? { variant: 'disabled', icon: TftIcon, label: ai.error ? 'AI 配置不可用' : '正在读取 AI 配置' }
         : (aiTakeoverActive && !ai.cloud.hasKey) ? { variant: 'disabled', icon: BlockIcon, label: '请先配置 AI 大脑' }
         : { variant: 'ready', icon: TftIcon, label: aiTakeoverActive ? '开始 AI 挂机' : '开始挂机' };
-    const aiButton: typeof legacyButton =
-        ai.simBusy ? { variant: 'running', icon: StopIcon, label: '立即停止' }
-        : !ai.ready || ai.request !== null ? { variant: 'disabled', icon: TftIcon, label: ai.error ? '配置不可用' : '正在读取配置' }
-        : ai.missing ? { variant: 'disabled', icon: BlockIcon, label: '请先配置识别' }
-        : { variant: 'ready', icon: TftIcon, label: '开始模拟' };
-    const toggleAi = () => {
-        if (ai.simBusy) ai.stop();
-        else void ai.start();
-    };
 
     /** 顶部区域：已连接显示召唤师信息栏，否则显示欢迎面板 */
     const renderTopSection = () => {
-        if (isLoading && !showAi) {
+        if (isLoading) {
             return (
                 <WelcomePanel>
                     <WelcomeHint>正在获取召唤师信息...</WelcomeHint>
@@ -1263,10 +1247,10 @@ export const HomePage = () => {
                     <WelcomeText>
                         <ProjectTitle>褚嬴</ProjectTitle>
                         <WelcomeHint>
-                            {showSimulation ? '识别与决策 · 不代替你操作游戏' : showTakeover ? 'AI 接管 · 自动识别、决策并操作，可连续下棋' : isLcuConnected ? '未能获取召唤师信息，请确保已登录游戏客户端' : '等待英雄联盟客户端连接...'}
+                            {showTakeover ? 'AI 接管 · 自动识别、决策并操作，可连续下棋' : isLcuConnected ? '未能获取召唤师信息，请确保已登录游戏客户端' : '等待英雄联盟客户端连接...'}
                         </WelcomeHint>
                         {/* 未检测到管理员权限时显示警告 */}
-                        {!showAi && isElevated === false && (
+                        {isElevated === false && (
                             <AdminWarningBanner>
                                 <WarningAmberIcon style={{ fontSize: '1rem' }} />
                                 请以管理员模式运行本软件！(╯°□°)╯︵ ┻━┻
@@ -1299,7 +1283,7 @@ export const HomePage = () => {
                     </ExpBar>
                     <ExpText>经验 {summonerInfo.xpSinceLastLevel} / {summonerInfo.xpUntilNextLevel}</ExpText>
                 </ProfileInfo>
-                {!showAi && <StatsGroup>
+                <StatsGroup>
                     <StatItem>
                         <SportsEsportsIcon />
                         <StatText>
@@ -1321,7 +1305,7 @@ export const HomePage = () => {
                             <StatValue>{elapsedTime}</StatValue>
                         </StatText>
                     </StatItem>
-                </StatsGroup>}
+                </StatsGroup>
             </ProfileBar>
         );
     };
@@ -1331,7 +1315,7 @@ export const HomePage = () => {
             {renderTopSection()}
 
             {/* 模式选择 */}
-            {!showAi && <ModeSection>
+            <ModeSection>
                 <ModeGrid>
                     {MODE_OPTIONS.map(option => {
                         // "棱彩音乐盛典 恭喜发财" 拆成系列名 + 模式名两行显示
@@ -1374,23 +1358,25 @@ export const HomePage = () => {
                         );
                     })}
                 </ModeGrid>
-            </ModeSection>}
+            </ModeSection>
 
-            {/* AI 接管：状态 + 每回合计划（原版挂机/AI 模拟时不显示） */}
+            {/* AI 接管：状态 + 每回合计划（原版挂机时不显示） */}
             {showTakeover && <AiTakeoverPanel/>}
+
+            {/* 数据采集：边玩边保存棋盘 / 备战席 / 装备素材 */}
+            <DataCollectionPanel/>
 
             {/* 日志面板：标题栏中间是开始按钮 */}
             <LogPanel
                 isVisible={true}
                 toolbar={<RunModeBar>
                     <RunModeGroup role="group" aria-label="运行模式">
-                        <RunModeButton type="button" $selected={!showAi && runBrain === 'legacy'} aria-pressed={!showAi && runBrain === 'legacy'} disabled={ai.busy || isRunning} onClick={() => void handleSelectRunBrain('legacy')}>原版挂机</RunModeButton>
+                        <RunModeButton type="button" $selected={runBrain === 'legacy'} aria-pressed={runBrain === 'legacy'} disabled={ai.busy || isRunning} onClick={() => void handleSelectRunBrain('legacy')}>原版挂机</RunModeButton>
                         <RunModeButton type="button" $selected={showTakeover} aria-pressed={showTakeover} disabled={ai.busy || isRunning} onClick={() => void handleSelectRunBrain('ai')}>AI 接管</RunModeButton>
-                        {devMode && <RunModeButton type="button" $selected={showSimulation} aria-pressed={showSimulation} disabled={ai.busy || isRunning} onClick={() => ai.setView('ai')}>AI 模拟</RunModeButton>}
                     </RunModeGroup>
-                    {showAiSettings && <AiSettingsLink to={`${RoutePath.SETTINGS}#${showSimulation ? 'ai-settings' : 'cloud-brain'}`}><TuneIcon />{showSimulation ? '识别设置' : '配置大脑'}</AiSettingsLink>}
+                    {showTakeover && <AiSettingsLink to={`${RoutePath.SETTINGS}#cloud-brain`}><TuneIcon />配置大脑</AiSettingsLink>}
                 </RunModeBar>}
-                headerBadge={!showAi && (stopAfterGame || runBrain === 'ai') ? (<>
+                headerBadge={(stopAfterGame || runBrain === 'ai') ? (<>
                     {runBrain === 'ai' && (
                         <AiTakeoverBadge title={`AI 大脑：${ai.cloud.platform} / ${ai.cloud.model}`}>AI 接管</AiTakeoverBadge>
                     )}
@@ -1401,8 +1387,7 @@ export const HomePage = () => {
                         </StopAfterGameBadge>
                     )}
                 </>) : undefined}
-                headerCenter={<StartButton {...(showSimulation ? aiButton : legacyButton)} onClick={showSimulation ? toggleAi : handleToggle}/>}
-                activity={showSimulation ? {title: '识别与决策', status: <AiActivityStatus />, content: <AiActivity />} : undefined}
+                headerCenter={<StartButton {...legacyButton} onClick={handleToggle}/>}
             />
 
             {/* 开始挂机前游戏窗口检查不通过时的提醒 */}

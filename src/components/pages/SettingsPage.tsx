@@ -8,7 +8,7 @@ import {ToggleSwitch, ToggleSlider} from "../HextechToggle.tsx";
 import {toast} from "../toast/toast-core.ts";
 import { logStore, LogAutoCleanThreshold } from "../../stores/logStore.ts";
 import { settingsStore } from "../../stores/settingsStore.ts"; // 全局设置状态
-import {AiLabSettings, CloudBrainSettings, NativeEngineSettings} from '../AiLabPanel';
+import {CloudBrainSettings, NativeEngineSettings} from '../AiLabPanel';
 import {ActionButton, NumberInput, SelectWrapper, SettingInfo, SettingItem, SettingText} from '../SettingsControls';
 
 // -------------------------------------------------------------------
@@ -532,7 +532,7 @@ const SettingsPage = () => {
     const isPageActive = usePageActive();
     const {hash} = useLocation();
     useEffect(() => {
-        if (isPageActive && (hash === '#ai-settings' || hash === '#cloud-brain')) {
+        if (isPageActive && hash === '#cloud-brain') {
             document.getElementById(hash.slice(1))?.scrollIntoView({block: 'start'});
         }
     }, [isPageActive, hash]);
@@ -847,11 +847,6 @@ const SettingsPage = () => {
                     <li><strong>游戏语言必须设置为中文</strong>，否则无法正确识别棋子</li>
                 </ul>
             </TipsCard>
-
-            {showDebugPage && <>
-                <SettingsHeader id="ai-settings">识别与 AI（开发者）</SettingsHeader>
-                <SettingsCard><AiLabSettings /></SettingsCard>
-            </>}
 
             <SettingsHeader>识别引擎</SettingsHeader>
             <SettingsCard>

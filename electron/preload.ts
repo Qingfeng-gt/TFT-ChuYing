@@ -4,6 +4,7 @@ import {LobbyConfig, Queue, SummonerInfo} from "../src-backend/lcu/utils/LCUProt
 import type {TftWindowCaptureResult} from "../src-backend/utils/TftWindowCapture.ts";
 import {IpcChannel} from "./protocol.ts";
 import type { AiApi, AiSessionState } from '../src-backend/ai/types';
+import type { CollectionOptions, CollectionStatus, DataCollectionApi } from '../src-backend/collector/types';
 
 const aiApi: AiApi = {
     get: () => ipcRenderer.invoke(IpcChannel.AI_GET),
@@ -28,6 +29,20 @@ const aiApi: AiApi = {
 };
 
 contextBridge.exposeInMainWorld('aiLab', aiApi);
+
+const dataCollectionApi: DataCollectionApi = {
+    get: () => ipcRenderer.invoke(IpcChannel.DATA_COLLECTION_GET),
+    start: (options: CollectionOptions) => ipcRenderer.invoke(IpcChannel.DATA_COLLECTION_START, options),
+    stop: () => ipcRenderer.invoke(IpcChannel.DATA_COLLECTION_STOP),
+    openDir: () => ipcRenderer.invoke(IpcChannel.DATA_COLLECTION_OPEN_DIR),
+    onState: callback => {
+        const listener = (_event: IpcRendererEvent, status: CollectionStatus) => callback(status);
+        ipcRenderer.on(IpcChannel.DATA_COLLECTION_STATE, listener);
+        return () => { ipcRenderer.removeListener(IpcChannel.DATA_COLLECTION_STATE, listener); };
+    },
+};
+
+contextBridge.exposeInMainWorld('dataCollection', dataCollectionApi);
 
 // --------- Expose some API to the Renderer process ---------
 const ipcRendererBridge = {

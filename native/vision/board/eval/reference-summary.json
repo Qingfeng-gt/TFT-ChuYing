@@ -1,0 +1,473 @@
+{
+  "threshold": 0.35,
+  "counts": {
+    "board": {
+      "tp": 17,
+      "fp": 0,
+      "fn": 5
+    },
+    "bench": {
+      "tp": 12,
+      "fp": 0,
+      "fn": 1
+    },
+    "total": {
+      "tp": 29,
+      "fp": 0,
+      "fn": 6
+    }
+  },
+  "validation": [
+    {
+      "threshold": 0.1,
+      "counts": {
+        "board": {
+          "tp": 11,
+          "fp": 1,
+          "fn": 0
+        },
+        "bench": {
+          "tp": 12,
+          "fp": 0,
+          "fn": 0
+        },
+        "total": {
+          "tp": 23,
+          "fp": 1,
+          "fn": 0
+        }
+      }
+    },
+    {
+      "threshold": 0.15,
+      "counts": {
+        "board": {
+          "tp": 11,
+          "fp": 1,
+          "fn": 0
+        },
+        "bench": {
+          "tp": 12,
+          "fp": 0,
+          "fn": 0
+        },
+        "total": {
+          "tp": 23,
+          "fp": 1,
+          "fn": 0
+        }
+      }
+    },
+    {
+      "threshold": 0.2,
+      "counts": {
+        "board": {
+          "tp": 11,
+          "fp": 1,
+          "fn": 0
+        },
+        "bench": {
+          "tp": 12,
+          "fp": 0,
+          "fn": 0
+        },
+        "total": {
+          "tp": 23,
+          "fp": 1,
+          "fn": 0
+        }
+      }
+    },
+    {
+      "threshold": 0.25,
+      "counts": {
+        "board": {
+          "tp": 11,
+          "fp": 0,
+          "fn": 0
+        },
+        "bench": {
+          "tp": 12,
+          "fp": 0,
+          "fn": 0
+        },
+        "total": {
+          "tp": 23,
+          "fp": 0,
+          "fn": 0
+        }
+      }
+    },
+    {
+      "threshold": 0.3,
+      "counts": {
+        "board": {
+          "tp": 11,
+          "fp": 0,
+          "fn": 0
+        },
+        "bench": {
+          "tp": 12,
+          "fp": 0,
+          "fn": 0
+        },
+        "total": {
+          "tp": 23,
+          "fp": 0,
+          "fn": 0
+        }
+      }
+    },
+    {
+      "threshold": 0.35,
+      "counts": {
+        "board": {
+          "tp": 11,
+          "fp": 0,
+          "fn": 0
+        },
+        "bench": {
+          "tp": 12,
+          "fp": 0,
+          "fn": 0
+        },
+        "total": {
+          "tp": 23,
+          "fp": 0,
+          "fn": 0
+        }
+      }
+    },
+    {
+      "threshold": 0.4,
+      "counts": {
+        "board": {
+          "tp": 11,
+          "fp": 0,
+          "fn": 0
+        },
+        "bench": {
+          "tp": 11,
+          "fp": 0,
+          "fn": 1
+        },
+        "total": {
+          "tp": 22,
+          "fp": 0,
+          "fn": 1
+        }
+      }
+    },
+    {
+      "threshold": 0.45,
+      "counts": {
+        "board": {
+          "tp": 11,
+          "fp": 0,
+          "fn": 0
+        },
+        "bench": {
+          "tp": 9,
+          "fp": 0,
+          "fn": 3
+        },
+        "total": {
+          "tp": 20,
+          "fp": 0,
+          "fn": 3
+        }
+      }
+    },
+    {
+      "threshold": 0.5,
+      "counts": {
+        "board": {
+          "tp": 11,
+          "fp": 0,
+          "fn": 0
+        },
+        "bench": {
+          "tp": 8,
+          "fp": 0,
+          "fn": 4
+        },
+        "total": {
+          "tp": 19,
+          "fp": 0,
+          "fn": 4
+        }
+      }
+    },
+    {
+      "threshold": 0.55,
+      "counts": {
+        "board": {
+          "tp": 11,
+          "fp": 0,
+          "fn": 0
+        },
+        "bench": {
+          "tp": 7,
+          "fp": 0,
+          "fn": 5
+        },
+        "total": {
+          "tp": 18,
+          "fp": 0,
+          "fn": 5
+        }
+      }
+    },
+    {
+      "threshold": 0.6,
+      "counts": {
+        "board": {
+          "tp": 11,
+          "fp": 0,
+          "fn": 0
+        },
+        "bench": {
+          "tp": 5,
+          "fp": 0,
+          "fn": 7
+        },
+        "total": {
+          "tp": 16,
+          "fp": 0,
+          "fn": 7
+        }
+      }
+    },
+    {
+      "threshold": 0.65,
+      "counts": {
+        "board": {
+          "tp": 7,
+          "fp": 0,
+          "fn": 4
+        },
+        "bench": {
+          "tp": 5,
+          "fp": 0,
+          "fn": 7
+        },
+        "total": {
+          "tp": 12,
+          "fp": 0,
+          "fn": 11
+        }
+      }
+    },
+    {
+      "threshold": 0.7,
+      "counts": {
+        "board": {
+          "tp": 5,
+          "fp": 0,
+          "fn": 6
+        },
+        "bench": {
+          "tp": 4,
+          "fp": 0,
+          "fn": 8
+        },
+        "total": {
+          "tp": 9,
+          "fp": 0,
+          "fn": 14
+        }
+      }
+    },
+    {
+      "threshold": 0.75,
+      "counts": {
+        "board": {
+          "tp": 5,
+          "fp": 0,
+          "fn": 6
+        },
+        "bench": {
+          "tp": 3,
+          "fp": 0,
+          "fn": 9
+        },
+        "total": {
+          "tp": 8,
+          "fp": 0,
+          "fn": 15
+        }
+      }
+    },
+    {
+      "threshold": 0.8,
+      "counts": {
+        "board": {
+          "tp": 3,
+          "fp": 0,
+          "fn": 8
+        },
+        "bench": {
+          "tp": 3,
+          "fp": 0,
+          "fn": 9
+        },
+        "total": {
+          "tp": 6,
+          "fp": 0,
+          "fn": 17
+        }
+      }
+    },
+    {
+      "threshold": 0.85,
+      "counts": {
+        "board": {
+          "tp": 2,
+          "fp": 0,
+          "fn": 9
+        },
+        "bench": {
+          "tp": 3,
+          "fp": 0,
+          "fn": 9
+        },
+        "total": {
+          "tp": 5,
+          "fp": 0,
+          "fn": 18
+        }
+      }
+    },
+    {
+      "threshold": 0.9,
+      "counts": {
+        "board": {
+          "tp": 2,
+          "fp": 0,
+          "fn": 9
+        },
+        "bench": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 12
+        },
+        "total": {
+          "tp": 2,
+          "fp": 0,
+          "fn": 21
+        }
+      }
+    }
+  ],
+  "testFrames": 3,
+  "testGroups": 1,
+  "medianTotalMs": 48.4143,
+  "details": [
+    {
+      "id": "log-31",
+      "truth": [
+        "R1_C2",
+        "R1_C3",
+        "R1_C4",
+        "R1_C5",
+        "R4_C1",
+        "R4_C7",
+        "SLOT_1",
+        "SLOT_2",
+        "SLOT_3",
+        "SLOT_4"
+      ],
+      "predicted": [
+        "R1_C3",
+        "R1_C4",
+        "R1_C5",
+        "R4_C1",
+        "R4_C7",
+        "SLOT_1",
+        "SLOT_2",
+        "SLOT_3",
+        "SLOT_4"
+      ],
+      "missed": [
+        "R1_C2"
+      ],
+      "extra": [],
+      "unmapped": []
+    },
+    {
+      "id": "log-37",
+      "truth": [
+        "R1_C2",
+        "R1_C3",
+        "R1_C4",
+        "R1_C5",
+        "R3_C5",
+        "R4_C1",
+        "R4_C4",
+        "R4_C7",
+        "SLOT_2",
+        "SLOT_3"
+      ],
+      "predicted": [
+        "R1_C3",
+        "R1_C4",
+        "R1_C5",
+        "R3_C5",
+        "R4_C1",
+        "R4_C4",
+        "SLOT_2",
+        "SLOT_3"
+      ],
+      "missed": [
+        "R1_C2",
+        "R4_C7"
+      ],
+      "extra": [],
+      "unmapped": []
+    },
+    {
+      "id": "log-42",
+      "truth": [
+        "R1_C2",
+        "R1_C3",
+        "R1_C4",
+        "R1_C5",
+        "R1_C6",
+        "R4_C1",
+        "R4_C4",
+        "R4_C7",
+        "SLOT_1",
+        "SLOT_2",
+        "SLOT_3",
+        "SLOT_4",
+        "SLOT_5",
+        "SLOT_7",
+        "SLOT_8"
+      ],
+      "predicted": [
+        "R1_C3",
+        "R1_C5",
+        "R1_C6",
+        "R4_C1",
+        "R4_C4",
+        "R4_C7",
+        "SLOT_2",
+        "SLOT_3",
+        "SLOT_4",
+        "SLOT_5",
+        "SLOT_7",
+        "SLOT_8"
+      ],
+      "missed": [
+        "R1_C2",
+        "R1_C4",
+        "SLOT_1"
+      ],
+      "extra": [],
+      "unmapped": [
+        "out_of_grid",
+        "duplicate_slot"
+      ]
+    }
+  ]
+}

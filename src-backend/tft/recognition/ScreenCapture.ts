@@ -204,6 +204,40 @@ export class ScreenCapture {
     }
 
     /**
+     * 截取指定区域并归一化为 1280×720 的 PNG
+     * @description 数据采集专用：不依赖 gameGeometry 是否已初始化，也不做 OCR 预处理，
+     *              固定输出参考坐标系尺寸，供 board-pilot 等原生程序读取。
+     */
+    public async captureRegionAsReferencePng(
+        region: Region,
+        width = 1280,
+        height = 720,
+    ): Promise<Buffer> {
+        const screenshot = await nutScreen.grabRegion(region);
+        const mat = new cv.Mat(screenshot.height, screenshot.width, cv.CV_8UC4);
+        mat.data.set(new Uint8Array(screenshot.data));
+
+        try {
+            cv.cvtColor(mat, mat, cv.COLOR_BGRA2RGBA);
+            const rgbaBuffer = Buffer.from(mat.data);
+            let pipeline = sharp(rgbaBuffer, {
+                raw: { width: screenshot.width, height: screenshot.height, channels: 4 },
+            });
+            if (screenshot.width !== width || screenshot.height !== height) {
+                pipeline = pipeline.resize({
+                    width,
+                    height,
+                    fit: 'fill',
+                    kernel: 'lanczos3',
+                });
+            }
+            return await pipeline.png().toBuffer();
+        } finally {
+            mat.delete();
+        }
+    }
+
+    /**
      * 截取指定区域并转换为 OpenCV Mat
      * @description 用于模板匹配，自动进行 BGRA -> RGB 颜色转换
      * @param region nut-js Region 对象 (屏幕绝对坐标)

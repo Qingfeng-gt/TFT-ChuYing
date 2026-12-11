@@ -1,13 +1,21 @@
 # 识别 / AI 实验使用指南
 
-首页运行区可在「原版挂机」和「AI 模拟」之间切换，两者互斥。原版流程保留；AI 模拟只读，不改游戏窗口大小和设置。新识别与策略路径由 Electron 主进程通过本地子进程管道串联，不开放网络端口。
+> 首页的「AI 模拟」入口已移除。本文保留给直接使用回放脚本、原生识别协议和离线基准的开发者；主界面现在提供「原版挂机」「AI 接管」和「数据采集」。日常采集素材请使用 [数据采集文档](DATA_COLLECTION.md)。
 
-## 桌面端快速体验
+新识别与策略路径由 Electron 主进程通过本地子进程管道串联，不开放网络端口。
 
-1. 启动 Windows 测试版，或在安装项目依赖后运行 `npm run dev`；在首页运行区切换到 **AI 模拟**。
-2. 首次默认用内置回放，直接点「开始模拟」即可，无需模型或游戏客户端。已有配置的用户可在「识别设置」改为「状态回放」和「内置示例规则」。运行状态、预览和决策都在首页查看。
-3. 试用自定义大脑时选「自定义 Python」，选择 `python.exe` 和 [`scripts/ai-replay/example-brain.py`](../scripts/ai-replay/example-brain.py)。也可替换成实现下方协议的脚本。
-4. 在首页点「立即停止」，或按 `Ctrl+Shift+F10`（运行区显示快捷键时可用）。超时、无效协议、识别进程退出均不会触发原版挂机。
+## 离线回放
+
+首页的模拟入口已经移除，回放和协议调试改用命令行：
+
+```bash
+npm run ai:replay
+npm run ai:replay:plans -- path/to/game.log
+npm run ai:test:cloud-policy
+npm run ai:test:cloud-execution
+```
+
+`AiSession` 的 observe / decide / test-buy 协议和 `scripts/ai-replay/example-brain.py` 仍保留，供离线联调使用；它不再从首页启动，也不会自动触发挂机。
 
 ### Windows 原生识别
 

@@ -85,6 +85,12 @@ export enum IpcChannel {
     CLOUD_SAVE = 's19-cloud-save',
     CLOUD_CLEAR_KEY = 's19-cloud-clear-key',
     CLOUD_TEST = 's19-cloud-test',
+    // 数据采集模式
+    DATA_COLLECTION_GET = 'data-collection-get',
+    DATA_COLLECTION_START = 'data-collection-start',
+    DATA_COLLECTION_STOP = 'data-collection-stop',
+    DATA_COLLECTION_OPEN_DIR = 'data-collection-open-dir',
+    DATA_COLLECTION_STATE = 'data-collection-state',
     // 系统工具
     UTIL_IS_ELEVATED = 'util-is-elevated',  // 检测当前是否有管理员权限
     // 统计数据
