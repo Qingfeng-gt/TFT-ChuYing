@@ -5,6 +5,7 @@ import type {TftWindowCaptureResult} from "../src-backend/utils/TftWindowCapture
 import {IpcChannel} from "./protocol.ts";
 import type { AiApi, AiSessionState } from '../src-backend/ai/types';
 import type { CollectionOptions, CollectionStatus, DataCollectionApi } from '../src-backend/collector/types';
+import type { LabelingApi } from '../src-backend/labeling/types';
 
 const aiApi: AiApi = {
     get: () => ipcRenderer.invoke(IpcChannel.AI_GET),
@@ -43,6 +44,16 @@ const dataCollectionApi: DataCollectionApi = {
 };
 
 contextBridge.exposeInMainWorld('dataCollection', dataCollectionApi);
+
+const labelingApi: LabelingApi = {
+    get: () => ipcRenderer.invoke(IpcChannel.LABEL_GET),
+    query: query => ipcRenderer.invoke(IpcChannel.LABEL_QUERY, query),
+    save: input => ipcRenderer.invoke(IpcChannel.LABEL_SAVE, input),
+    refresh: () => ipcRenderer.invoke(IpcChannel.LABEL_REFRESH),
+    export: includeAuto => ipcRenderer.invoke(IpcChannel.LABEL_EXPORT, includeAuto),
+};
+
+contextBridge.exposeInMainWorld('labeling', labelingApi);
 
 // --------- Expose some API to the Renderer process ---------
 const ipcRendererBridge = {

@@ -28,6 +28,10 @@ export const router = createHashRouter([
                 element: null
             },
             {
+                path: RoutePath.LABELS.slice(1),
+                element: null
+            },
+            {
                 path: RoutePath.SETTINGS.slice(1),
                 element: null
             },

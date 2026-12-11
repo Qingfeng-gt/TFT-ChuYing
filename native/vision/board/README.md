@@ -78,6 +78,15 @@ python native/vision/board/train.py
 
 首次训练如果本地没有基础权重，Ultralytics 会自动下载 `yolo11n.pt`；离线环境可把权重放到 `board/model/yolo11n.pt`，或通过 `--base` / `YOLO_BASE` 指定。
 
+身份分类原型使用数据采集导出的槽位裁图：
+
+```powershell
+npm run data:export
+python native/vision/board/train_identity.py --val-match <对局目录名>
+```
+
+结果和限制见 [英雄身份分类器原型结果](../../../docs/IDENTITY_CLASSIFIER_EXPERIMENT.md)。
+
 数据是 750×390 的棋盘 + 备战席 ROI，标签是单类 `friendly_unit`。新增数据时保持同样的 ROI 和 YOLO 标注格式即可。
 
 ## 评估

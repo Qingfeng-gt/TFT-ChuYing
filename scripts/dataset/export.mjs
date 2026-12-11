@@ -92,6 +92,8 @@ async function main() {
                         zone: slot.zone, slot: slot.slot, championId,
                         championName: slot.identity?.name ?? null, star,
                         fresh: slot.identity?.fresh ?? false, occupied: true,
+                        healthBar: slot.healthBar ?? false,
+                        yoloScore: slot.yolo?.score ?? null,
                     });
                     if (championId === 'unknown') unknown++;
                     else if (slot.identity?.fresh) units++;

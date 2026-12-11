@@ -3,6 +3,7 @@
 import {ConfigApi, HexApi, IpcApi, LcuApi, TftApi, LineupApi, UtilApi, SettingsApi, StatsApi, DebugToolsApi, WindowControlsApi, IpcRendererBridge} from "../electron/preload.ts";
 import type { AiApi } from '../src-backend/ai/types';
 import type { DataCollectionApi } from '../src-backend/collector/types';
+import type { LabelingApi } from '../src-backend/labeling/types';
 
 export {}   // 让文件变成模块，避免全局污染
 
@@ -21,6 +22,7 @@ declare global {
         settings:SettingsApi  // 通用设置 API（与后端 SettingsStore 对接）
         aiLab: AiApi
         dataCollection: DataCollectionApi  // 数据采集模式
+        labeling: LabelingApi              // 数据标注
         stats:StatsApi        // 统计数据 API
         debugTools:DebugToolsApi  // 调试工具 API（仅开发版可用）
         windowControls:WindowControlsApi  // 自绘标题栏的窗口控制

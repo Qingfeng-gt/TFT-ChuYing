@@ -110,6 +110,8 @@ node scripts/dataset/export.mjs "D:\path\to\collected" "D:\path\to\export"
 - `items/<装备名>/`：装备图标裁图；
 - `index.jsonl`：每张图的来源、帧、槽位、身份、星级。
 
+如果自动标签不够用，可以打开侧边栏「数据标注」页人工确认 / 修正身份和星级，导出后再训练。见 [数据标注文档](LABELING.md)。
+
 ## 训练检测模型时注意
 
 `yolo.detections` 是当前模型的预测，不是人工标注。直接把预测框写成 YOLO 标签会造成确认偏差，模型只会学习自己已经会的东西。推荐流程：

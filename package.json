@@ -29,6 +29,7 @@
     "ai:benchmark": "node --experimental-transform-types scripts/ai-replay/benchmark-vision.mjs",
     "data:export": "node scripts/dataset/export.mjs",
     "board:train": "python native/vision/board/train.py",
+    "board:train:identity": "python native/vision/board/train_identity.py",
     "board:evaluate": "python native/vision/board/evaluate.py",
     "typecheck": "tsc --noEmit",
     "postinstall": "electron-builder install-app-deps",

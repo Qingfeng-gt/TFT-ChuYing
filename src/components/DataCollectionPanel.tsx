@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
+import {Link} from 'react-router-dom';
 import styled from 'styled-components';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import StopIcon from '@mui/icons-material/Stop';
@@ -8,6 +9,7 @@ import TuneIcon from '@mui/icons-material/Tune';
 import {hextechButtonDanger, hextechButtonGhost, hextechButtonGold, hextechPanel, hextechPanelSeeThrough, hextechSectionTitle} from '../styles/hextech';
 import type {CollectionOptions, CollectionStatus} from '../../src-backend/collector/types';
 import {DEFAULT_COLLECTION_OPTIONS} from '../../src-backend/collector/types';
+import {RoutePath} from '../constants/routes';
 
 const Panel = styled.section`
   ${hextechPanel};
@@ -68,6 +70,16 @@ const Button = styled.button<{$variant?: 'gold' | 'danger' | 'ghost'}>`
   gap: 5px;
 
   .MuiSvgIcon-root { font-size: 1rem; }
+`;
+
+const LabelLink = styled(Link)`
+  ${hextechButtonGhost};
+  padding: 5px 10px;
+  font-size: 0.78rem;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 `;
 
 const Body = styled.div`
@@ -263,6 +275,7 @@ export function DataCollectionPanel({isRunning}: {isRunning: boolean}) {
                 <Badge $phase={phase}>{STATUS_TEXT[phase]}</Badge>
                 {status?.message && <Hint>{status.message}</Hint>}
                 <Spacer/>
+                <LabelLink to={RoutePath.LABELS}>去标注</LabelLink>
                 <Button $variant="ghost" type="button" onClick={() => void openDir()}>
                     <FolderOpenIcon/>数据集目录
                 </Button>
