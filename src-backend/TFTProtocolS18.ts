@@ -104,6 +104,7 @@ export const shopLockPointClockwork = { x: shopLockPoint.x + CLOCKWORK_HUD_OFFSE
 
 //  右侧玩家列表的血量区域（S19 1280x720 实测：HP 数字和头像左缘）
 export const playerHpStripRegion = {
+    showTop: { x: 1264, y: 96 }, //点击显示排名按钮
     leftTop: { x: 1175, y: 110 },
     rightBottom: { x: 1240, y: 540 },
 }
@@ -552,6 +553,13 @@ export const hexRefreshSlot = {
     SLOT_2: { x: 640, y: 570 },
     SLOT_3: { x: 913, y: 570 },
 }
+//  刷新按钮的完整区域（用于按颜色判断“有没有刷新机会”；
+//  有次数时按钮是金色/黄色，次数用完会变暗）
+export const hexRefreshButtonRegions = {
+    SLOT_1: { leftTop: { x: 330, y: 552 }, rightBottom: { x: 405, y: 590 } },
+    SLOT_2: { leftTop: { x: 603, y: 552 }, rightBottom: { x: 678, y: 590 } },
+    SLOT_3: { leftTop: { x: 876, y: 552 }, rightBottom: { x: 951, y: 590 } },
+}
 //  刷新按钮右下角的剩余次数（S18 1280x720 实测）
 export const hexRefreshCountRegions = {
     SLOT_1: { leftTop: { x: 368, y: 560 }, rightBottom: { x: 396, y: 588 } },
@@ -662,6 +670,14 @@ export const selfWalkAroundPoints = {
 export const lootRegion = {
     leftTop: { x: 300, y: 60 },
     rightBottom: { x: 980, y: 490 }
+}
+
+//  法球点击的可达区域。精确点球心或棋盘内的点可能点到棋子/地形上，
+//  所以沿"小小英雄 -> 法球"的延长线点到棋盘外的空地，让小小英雄走过去顺路捡球。
+//  这里只限制在客户区上半部分，避开备战席（y≈486 起）、商店（y≈618 起）和右侧玩家列表（x≈1175 起）。
+export const lootClickRegion = {
+    leftTop: { x: 40, y: 24 },
+    rightBottom: { x: 1120, y: 480 }
 }
 
 /**

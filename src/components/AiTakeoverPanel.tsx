@@ -122,6 +122,9 @@ function planValue(value: string | null | undefined): string {
 }
 
 function PlanDetails({plan}: {plan: CloudPlan}) {
+    const primaryNames: Record<NonNullable<CloudPlan['primaryAction']>, string> = {
+        stabilize: '止血稳战', level: '先升人口', roll: '当前等级搜牌', economy: '保经济', pivot: '变阵',
+    };
     const upgrade = plan.targetLevel === null ? '不主动升级' : `升到 ${plan.targetLevel} 级（留 ${plan.levelGoldFloor} 金）`;
     const roll = plan.rollGoldFloor === null || plan.maxRolls === 0
         ? '不搜牌'
@@ -129,9 +132,12 @@ function PlanDetails({plan}: {plan: CloudPlan}) {
     return <PlanGrid>
         <div><dt>升级</dt><dd>{upgrade}</dd></div>
         <div><dt>搜牌</dt><dd>{roll}</dd></div>
-        <div><dt>打法</dt><dd>{plan.highCostRoll ? '梭哈高费（转九五）' : '常规运营'}</dd></div>
+        <div><dt>主要目标</dt><dd>{plan.primaryAction ? primaryNames[plan.primaryAction] : '本地兼容模式'}</dd></div>
+        <div><dt>打法</dt><dd>{plan.highCostRoll ? '选择性拿高费合星' : '常规运营'}</dd></div>
         <div><dt>买牌优先</dt><dd>{planValue(plan.buyPriority.join('、'))}</dd></div>
         <div><dt>站位</dt><dd>{planValue(plan.positioning.map(item => `${item.champion}·${item.role === 'frontline' ? '前排' : '后排'}`).join('、'))}</dd></div>
+        <div><dt>优先保留</dt><dd>{planValue(plan.fieldPriority.join('、'))}</dd></div>
+        <div><dt>卖牌意图</dt><dd>{planValue((plan.sellPriority ?? []).map(item => `${item.champion}@${item.benchSlot}`).join('、'))}</dd></div>
         <div><dt>装备</dt><dd>{planValue(plan.equipFor.map(item => `${item.item}→${item.champion}`).join('、'))}</dd></div>
     </PlanGrid>;
 }

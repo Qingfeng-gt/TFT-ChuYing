@@ -4421,10 +4421,10 @@ export const _TFT_18_EQUIP_DATA: Record<string, TFTEquip> = {
         equipId: "93249",
         formula: ""
     },
-    "光明版幸运装备宝箱": {
+    "光明版幸运装备宝箱": {   // S18 资源名 DA_RadiantLuckyItemChest；消耗品，拖给棋子后四选一
         name: "光明版幸运装备宝箱",
         englishName: "DA_RadiantLuckyItemChest",
-        equipId: "93250",
+        equipId: "-1",
         formula: ""
     },
     "光明版红霸符": {   // S18 资源名 DA_RedBuffRadiant
@@ -5357,10 +5357,10 @@ export const _TFT_19_EQUIP_DATA: Record<string, TFTEquip> = {
         equipId: "93772",
         formula: ""
     },
-    "光明版幸运装备宝箱": {   // S19 资源名 DA_RadiantLuckyItemChest
+    "光明版幸运装备宝箱": {   // S19 资源名 DA_RadiantLuckyItemChest；消耗品，拖给棋子后四选一
         name: "光明版幸运装备宝箱",
         englishName: "DA_RadiantLuckyItemChest_S19",
-        equipId: "93774",
+        equipId: "-1",
         formula: ""
     },
     "光明版莫雷洛秘典": {

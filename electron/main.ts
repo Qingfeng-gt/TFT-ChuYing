@@ -500,6 +500,10 @@ app.on('activate', () => {
 // 在应用退出前，停止全局快捷键管理器，并检查是否需要还原游戏窗口大小
 app.on('will-quit', async (event) => {
     aiLab?.close();
+
+    // 关闭每局日志文件（退出时兜底，正常结束对局时 GameRunningState 已经关闭）
+    logger.endGameLog();
+
     // 停止快捷键监听
     if (globalHotkeyManager) {
         globalHotkeyManager.stop();
@@ -911,6 +915,19 @@ function registerHandler() {
     ipcMain.handle(IpcChannel.LOG_GET_AUTO_CLEAN_THRESHOLD, async () => settingsStore.get('logAutoCleanThreshold'))
     ipcMain.handle(IpcChannel.LOG_SET_AUTO_CLEAN_THRESHOLD, async (_event, threshold: number) => {
         settingsStore.set('logAutoCleanThreshold', threshold as any)
+    })
+
+    // 每局日志文件：获取目录 / 打开目录
+    ipcMain.handle(IpcChannel.LOG_GET_GAME_LOG_DIR, async () => logger.getGameLogDir())
+    ipcMain.handle(IpcChannel.LOG_OPEN_GAME_LOG_DIR, async () => {
+        const dir = logger.getGameLogDir();
+        try {
+            fs.mkdirSync(dir, {recursive: true});
+            const error = await shell.openPath(dir);
+            return error ? {error} : {data: dir};
+        } catch (e: any) {
+            return {error: e?.message ?? String(e)};
+        }
     })
     
     // 游戏进程操作

@@ -43,5 +43,6 @@ native/vision/.local/
 public/GameConfig/UserConfig/*
 public/GameConfig/TempConfig/*
 public/GameConfig/TFTUserConfig/*
-# 调试工具截的 TFT 窗口截图（开发版 F3 快捷键）
+# 调试工具输出的本地截图
 public/resources/debug/tft_window_snapshots/
+public/resources/debug/stage_snapshots/

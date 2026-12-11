@@ -17,12 +17,14 @@ import type { LineupConfig } from '../lineup/LineupTypes';
 import { logger } from '../utils/Logger';
 import { settingsStore } from '../utils/SettingsStore';
 import { requestAugmentChoice, requestCloudPlan } from './cloud-brain';
+import { CLOUD_ROLL_START_MS } from './cloud-policy';
 import { cloudCredentials } from './cloud-credentials';
 import { takeoverState } from './takeover-state';
 import type { CloudAugmentChoice, CloudObservation, CloudPlan } from './cloud-types';
 
 /** 单次云端计划的等待上限（毫秒），超过后本回合改用本地规则 */
 const PLAN_TIMEOUT_MS = 4500;
+const MIN_REQUEST_WINDOW_MS = 750;
 
 /** AI 接管允许的游戏模式（当前主赛季的匹配/排位） */
 export function isTakeoverMode(mode: TFTMode): boolean {
@@ -73,6 +75,12 @@ export function createTakeoverAdvisor(signal: AbortSignal): CloudRoundAdvisor {
             if (gameStageMonitor.isFighting) throw new Error('已经进入战斗，云端计划不再应用');
         },
         async advise(observation: CloudObservation): Promise<CloudPlan | null> {
+            // 不用掉最后的本地操作窗口；越接近开战越早回退。
+            const timeoutMs = Math.min(PLAN_TIMEOUT_MS, Math.floor((observation.timeLeftMs ?? 0) - CLOUD_ROLL_START_MS));
+            if (timeoutMs < MIN_REQUEST_WINDOW_MS) {
+                logger.debug(`[AI接管] ${observation.round} 云端策略不可用，本回合使用本地规则: 备战余量不足，未发起请求`);
+                return null;
+            }
             // 记录发起请求时的回合，返回后如果回合/战斗状态变了就作废
             const stageAtStart = gameStageMonitor.stageText;
             const fightingAtStart = gameStageMonitor.isFighting;
@@ -85,7 +93,7 @@ export function createTakeoverAdvisor(signal: AbortSignal): CloudRoundAdvisor {
             };
 
             stillOnSameTurn();
-            const plan = await requestCloudPlan(settings, apiKey, observation, signal, PLAN_TIMEOUT_MS).catch(error => {
+            const plan = await requestCloudPlan(settings, apiKey, observation, signal, timeoutMs).catch(error => {
                 // 网络/平台错误：本回合回退本地规则；如果是被取消，继续向上抛
                 signal.throwIfAborted();
                 logger.warn(

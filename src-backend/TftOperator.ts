@@ -58,6 +58,7 @@ import {
     hexSlotNameRegions,
     hexRefreshSlot,
     hexRefreshCountRegions,
+    hexRefreshButtonRegions,
     littleLegendDefaultPoint,
     lootRegion,
     lootOrbScaleAt,
@@ -99,7 +100,9 @@ import {
     surrenderConfirmButtonRegion,
 } from "./TFTProtocolS18";
 // 赛季数据通过统一管理接口访问
-import { getCurrentChessData, getChessDataByMode, getSeasonTemplateDirByMode, getScreenshotTemplateDir } from "./TFTInfo/SeasonRegistry";
+import { getCurrentChessData, getChessDataByMode, getSeasonIdByMode, getSeasonTemplateDirByMode, getScreenshotTemplateDir } from "./TFTInfo/SeasonRegistry";
+import {expectedLevelXp, goldReadingNeedsConfirmation, hasDuplicatedXpSeparator,
+    isUsableLevelXp, readGoldDigits, type LevelReading, type PlayerReading} from './tft/recognition/HudValidation';
 
 
 
@@ -142,6 +145,33 @@ import type { OcrPreprocessOptions } from "./tft/recognition/ScreenCapture";
 /** 等级 / 经验 OCR 预处理：经验值文字偏暗，阈值调低（S18 截图实测 120 时三个样本全部能解析） */
 const LEVEL_OCR_OPTIONS: OcrPreprocessOptions = { threshold: 120 };
 
+/**
+ * 等级 OCR 的备选预处理。
+ * @description 同一个阈值在不同画质/背景下可能把细笔画抹掉或让 "/" 与数字粘连；
+ *              主阈值解析失败时再换两档重试，比直接返回 null 更稳。
+ */
+const LEVEL_OCR_FALLBACK_OPTIONS: OcrPreprocessOptions[] = [
+    { threshold: 100 },
+];
+
+/**
+ * 每个等级可能的升级所需经验总量。
+ * @description 不同赛季 / 客户端版本的 XP 曲线略有差异（例如 5 级可能是 10 或 20），
+ *              这里只用于 "/" 或数字被 OCR 误识别时做容错匹配，不作为硬性校验。
+ */
+const LEVEL_XP_TOTAL_CANDIDATES: Record<number, number[]> = {
+    1: [2],
+    2: [2],
+    3: [2, 6],
+    4: [6, 10],
+    5: [10, 20],
+    6: [20, 36],
+    7: [36, 48],
+    8: [48, 60, 68, 76],
+    9: [68, 76, 84],
+    10: [68, 84, 100],
+};
+
 /** 金币 OCR 预处理：用 RGB 最小值灰度去掉左侧的金币图标（S18 截图实测三个样本全部正确） */
 const COIN_OCR_OPTIONS: OcrPreprocessOptions = { grayscale: 'minChannel' };
 
@@ -150,6 +180,13 @@ const STREAK_COLOR_DIFF = 60;
 
 /** 图标里至少这么多个有颜色的像素，才算连胜 / 连败（实测橙色 70 多个、蓝色 230 多个，灰色 0 个） */
 const STREAK_MIN_COLORED_PIXELS = 25;
+
+/**
+ * 海克斯刷新按钮可用时，按钮区域里的黄色像素下限。
+ * @description S18 1280x720 实测：三张卡片的刷新按钮都能点，按钮区域约 525 个黄色像素；
+ *              没有刷新机会时按钮会变暗。阈值取 300，避免只靠按钮边框的少量金色误判为可用。
+ */
+const AUGMENT_REFRESH_MIN_YELLOW_PIXELS = 300;
 
 /** 投降时等设置界面、确认框出现的最长时间 (ms) */
 const SURRENDER_STEP_TIMEOUT_MS = 2500;
@@ -349,10 +386,6 @@ class TftOperator {
         return path.join(process.env.VITE_PUBLIC || ".", "resources/assets/images/英雄备份");
     }
 
-    private get equipTemplatePath(): string {
-        return path.join(process.env.VITE_PUBLIC || ".", "resources/assets/images/equipment");
-    }
-
     private get starLevelTemplatePath(): string {
         return path.join(process.env.VITE_PUBLIC || ".", "resources/assets/images/starLevel");
     }
@@ -444,44 +477,44 @@ class TftOperator {
      * @description 右侧玩家列表按血量/名次排序；自己的那一行 HP 框比对手大，
      *              OCR 文字框的高度/位置可以把这一行区分出来。行号即当前名次。
      */
-    public async getPlayerStatus(): Promise<{hp: number | null; rank: number | null}> {
+    public async getPlayerStatus(threshold = 150): Promise<PlayerReading> {
         this.ensureInitialized();
 
         const region = playerHpStripRegion;
         const width = region.rightBottom.x - region.leftTop.x;
         const height = region.rightBottom.y - region.leftTop.y;
+        //截图之前先保证排名列表是打开的，所以先点击显示排名按钮
+        await mouseController.clickAt(playerHpStripRegion.showTop, MouseButtonType.LEFT);
+
         const raw = await screenCapture.captureGameRegionAsPng(region, false);
         const png = await sharp(raw)
             .resize({width: width * 6, height: height * 6, kernel: 'lanczos3'})
             .grayscale()
             .normalize()
-            .threshold(150)
+            .threshold(threshold)
             .png()
             .toBuffer();
 
         const words = await ocrService.recognizeWithBoxes(png, OcrWorkerType.PLAYER_HP);
-        const digits = words.filter(word => /^\d{1,4}$/.test(word.text));
-        if (digits.length === 0) {
-            logger.debug('[TftOperator] 玩家列表血量 OCR 没有读到数字');
-            return {hp: null, rank: null};
-        }
-
         // 自己的 HP 框更大、位置更靠左；对手的 HP 数字在更右侧
-        const selfCandidates = digits.filter(word =>
-            (word.y1 - word.y0) >= 45 && word.x1 >= 190 && word.x1 <= 280
-        );
-        const selfWord = (selfCandidates.length > 0 ? selfCandidates : digits)
+        const selfWord = words.filter(word =>
+            /^(?:0|[1-9]\d?|100)$/.test(word.text) &&
+            (word.y1 - word.y0) >= 45 && word.x1 >= 190 && word.x1 <= 280)
             .sort((a, b) =>
                 (b.y1 - b.y0) - (a.y1 - a.y0) ||
                 (b.x1 - b.x0) - (a.x1 - a.x0)
             )[0];
+        if (!selfWord) {
+            logger.debug('[TftOperator] 未识别到自己的血量栏');
+            return {hp: null, rank: null};
+        }
 
         const centerY = region.leftTop.y + ((selfWord.y0 + selfWord.y1) / 2) / 6;
         // 玩家列表行中心约 136 起、每行约 53.5px；行号 = 排名
-        const rowIndex = Math.max(0, Math.min(7, Math.round((centerY - 136) / 53.5)));
-        const hpMatch = selfWord.text.match(/\d{1,3}/g);
-        const hp = hpMatch ? Math.min(100, parseInt(hpMatch[hpMatch.length - 1], 10)) : null;
-        const rank = hp !== null ? rowIndex + 1 : null;
+        const rowIndex = Math.round((centerY - 136) / 53.5);
+        if (rowIndex < 0 || rowIndex > 7) return {hp: null, rank: null};
+        const hp = Number(selfWord.text);
+        const rank = rowIndex + 1;
 
         logger.info(
             `[TftOperator] 玩家状态: HP ${hp ?? '未知'}, 排名 ${rank ?? '未知'} ` +
@@ -500,6 +533,7 @@ class TftOperator {
 
         for (const [key, region] of Object.entries(hexSlotNameRegions)) {
             const slot = Number(key.slice(-1));
+            const slotKey = key as keyof typeof hexRefreshButtonRegions;
             let name = '';
             let refreshCount = 0;
 
@@ -513,23 +547,73 @@ class TftOperator {
                 logger.warn(`[TftOperator] 海克斯槽位 ${slot} 名称识别失败: ${error instanceof Error ? error.message : error}`);
             }
 
+            // 先看刷新按钮是不是黄色：黄色代表这个槽位还有刷新机会。
+            // 按钮变暗时即使 OCR 读到一个数字，也不应该当成可用次数。
+            const refreshButtonAvailable = await this.hasAugmentRefreshButton(slotKey);
+
+            let ocrRefreshCount: number | null = null;
             try {
                 const countRegion = hexRefreshCountRegions[key as keyof typeof hexRefreshCountRegions];
                 if (countRegion) {
                     const countPng = await screenCapture.captureGameRegionAsPng(countRegion, true, {threshold: 120});
                     const countText = await ocrService.recognize(countPng, OcrWorkerType.LEVEL);
                     const parsed = parseInt(countText.replace(/\D/g, ''), 10);
-                    if (Number.isFinite(parsed)) refreshCount = Math.max(0, Math.min(9, parsed));
-                    logger.debug(`[TftOperator] 海克斯槽位 ${slot} 刷新次数 OCR: "${countText.trim()}" -> ${refreshCount}`);
+                    if (Number.isFinite(parsed)) ocrRefreshCount = Math.max(0, Math.min(9, parsed));
+                    logger.debug(
+                        `[TftOperator] 海克斯槽位 ${slot} 刷新次数 OCR: "${countText.trim()}" -> ` +
+                        `${ocrRefreshCount ?? '未知'}，按钮可用: ${refreshButtonAvailable}`
+                    );
                 }
             } catch (error) {
                 logger.warn(`[TftOperator] 海克斯槽位 ${slot} 刷新次数识别失败: ${error instanceof Error ? error.message : error}`);
+            }
+
+            if (hexRefreshButtonRegions[slotKey]) {
+                // 黄色按钮至少代表 1 次刷新；OCR 读到更大次数时以 OCR 为准
+                refreshCount = refreshButtonAvailable ? Math.max(1, ocrRefreshCount ?? 1) : 0;
+            } else {
+                // 没有按钮区域数据时退回旧逻辑
+                refreshCount = ocrRefreshCount ?? 0;
             }
 
             options.push({slot, name, refreshCount});
         }
 
         return options;
+    }
+
+    /**
+     * 判断某个海克斯槽位的刷新按钮是不是黄色（有刷新机会）
+     * @description 直接统计按钮区域里的黄色像素；按钮变暗/灰时不返回可用。
+     */
+    private async hasAugmentRefreshButton(slotKey: keyof typeof hexRefreshButtonRegions): Promise<boolean> {
+        const region = hexRefreshButtonRegions[slotKey];
+        if (!region) return false;
+
+        try {
+            const mat = await screenCapture.captureGameRegionAsMat(region);
+            try {
+                const channels = mat.channels();
+                if (channels < 3) return false;
+
+                let yellowPixels = 0;
+                for (let i = 0; i < mat.data.length; i += channels) {
+                    const r = mat.data[i];
+                    const g = mat.data[i + 1];
+                    const b = mat.data[i + 2];
+                    if (r > 120 && g > 80 && b < 100 && r > b + 40) yellowPixels++;
+                }
+                return yellowPixels >= AUGMENT_REFRESH_MIN_YELLOW_PIXELS;
+            } finally {
+                mat.delete();
+            }
+        } catch (error) {
+            logger.warn(
+                `[TftOperator] 海克斯刷新按钮颜色识别失败 (${slotKey}): ` +
+                `${error instanceof Error ? error.message : error}`
+            );
+            return false;
+        }
     }
 
     /**
@@ -913,6 +997,7 @@ class TftOperator {
                 if (now - this.lastStageWarnAt > 10_000) {
                     this.lastStageWarnAt = now;
                     logger.warn(message);
+                    this.captureDiagnostic('recognition-stage');
                 } else {
                     logger.debug(message);
                 }
@@ -987,7 +1072,7 @@ class TftOperator {
                 logger.debug(`[商店槽位 ${i}] 识别成功 -> ${tftUnit.displayName} (${tftUnit.price}费)`);
                 shopUnits.push(tftUnit);
             } else {
-                this.handleRecognitionFailure("shop", i, cleanName, processedPng);
+                this.handleRecognitionFailure("shop", i, cleanName);
                 shopUnits.push(null);
             }
         }
@@ -1032,8 +1117,7 @@ class TftOperator {
 
                 if (!matchResult) {
                     logger.error(`[TftOperator] ${slotName} 槽位识别失败`);
-                    // 【已注释】保存装备栏识别失败的截图到本地，用于排查问题
-                    // await this.saveFailedImage("equip", slotName, targetMat, 3);
+                    this.captureDiagnostic(`recognition-equip-${slotName}`);
 
                     // 有装备但认不出来，用占位补上。装备栏是紧凑排列的，直接跳过会让后面的装备序号前移，
                     // 拖装备时就会拖到前一格。占位不在装备数据里，策略层会当成不可穿戴的道具跳过
@@ -1042,7 +1126,7 @@ class TftOperator {
                         englishName: "",
                         equipId: "-1",
                         formula: "",
-                        slot: `SLOT_${resultEquips.length + 1}`,
+                        slot: slotName,
                         confidence: 0,
                         category: "unknown",
                     });
@@ -1055,9 +1139,8 @@ class TftOperator {
                     continue;
                 }
 
-                // 注意：这里把 slot 统一写成紧凑后的槽位（SLOT_1..SLOT_n）。
-                // 这样 StrategyService/GameStateManager 的"索引=槽位"假设始终成立。
-                matchResult.slot = `SLOT_${resultEquips.length + 1}`;
+                // 保留屏幕槽位，装备移动或识别漏槽时列表索引可能发生变化。
+                matchResult.slot = slotName;
 
                 logger.debug(
                     `[TftOperator] ${slotName} 识别成功: ${matchResult.name} ` +
@@ -1093,18 +1176,23 @@ class TftOperator {
         label: string,
         chessData: Record<string, TFTUnit>,
         forgeSlotIndex?: number,
+        canContinue: () => boolean = () => true,
+        requireStablePanel = false,
     ): Promise<InspectResult> {
+        const unknown = (): InspectResult => ({tftUnit: null, forgeType: ItemForgeType.NONE, cleanName: '', namePng: Buffer.alloc(0)});
         const checkForge = async () => forgeSlotIndex === undefined
             ? ItemForgeType.NONE
             : this.checkItemForgeTooltip(point, forgeSlotIndex);
 
         const before = await this.captureDetailPanel();
+        if (!canContinue()) return unknown();
         await mouseController.clickInFrames(point, MouseButtonType.RIGHT);
 
         const deadline = Date.now() + (forgeSlotIndex === undefined ? DETAIL_PANEL_TIMEOUT_MS : NO_BAR_TIMEOUT_MS);
         let previous = before;
 
         for (let polls = 1; Date.now() < deadline; polls++) {
+            if (!canContinue()) return unknown();
             const current = await this.captureDetailPanel();
 
             // 变了，而且和上一次检查相比已经稳定（不在过渡动画里）
@@ -1125,10 +1213,13 @@ class TftOperator {
             await sleep(DETAIL_PANEL_POLL_MS);
         }
 
-        // 等满了：点的不是棋子，或者一直认不出来
+        if (!canContinue()) return unknown();
         const forgeType = await checkForge();
+        if (forgeType !== ItemForgeType.NONE) return {...unknown(), forgeType};
+        // 普通扫描容许较慢的新面板在最后一帧读出；复核出售/换人则要求稳定的新面板。
+        // 画面始终没变时绝不拿上一格残留面板的名字当成这格的识别结果。
+        if (requireStablePanel || !canContinue() || !this.isPanelDifferent(before, await this.captureDetailPanel())) return unknown();
         const result = await this.recognizeDetailPanelUnit(chessData);
-        if (forgeType !== ItemForgeType.NONE) return { ...result, tftUnit: null, forgeType };
 
         if (!result.tftUnit) {
             logger.warn(`[${label}] 没有认出棋子`, true);
@@ -1200,17 +1291,13 @@ class TftOperator {
      * @description 识别不出来时按 1 星处理。不能返回 -1：策略层用 -1 表示锻造器之类的特殊单位，
      *              会把正常棋子排除在上场、替换之外
      */
-    private async getDetailPanelStarLevel(): Promise<1 | 2 | 3 | 4> {
+    private async getDetailPanelStarLevel(): Promise<BoardUnit['starLevel']> {
         const starRegion = screenCapture.toAbsoluteRegion(detailChampionStarRegion);
         const starPng = await screenCapture.captureRegionAsPng(starRegion, false);
         const starMat = await screenCapture.pngBufferToMat(starPng);
         const starLevel = templateMatcher.matchStarLevel(starMat);
         starMat.delete();
 
-        if (starLevel === -1) {
-            logger.debug("[TftOperator] 星级识别失败，按 1 星处理");
-            return 1;
-        }
         return starLevel;
     }
 
@@ -1222,7 +1309,12 @@ class TftOperator {
      * @returns 识别到的装备数组（TFTEquip 类型，不包含槽位信息，空槽位会被过滤）
      */
     private async getDetailPanelEquips(): Promise<TFTEquip[]> {
+        return (await this.readDetailPanelEquipSlots()).equips;
+    }
+
+    private async readDetailPanelEquipSlots(): Promise<{equips: TFTEquip[]; allSlotsKnown: boolean}> {
         const equips: TFTEquip[] = [];
+        let allSlotsKnown = true;
 
         // 遍历详情面板的 3 个装备槽位 (SLOT_1, SLOT_2, SLOT_3)
         for (const [slotName, regionDef] of Object.entries(detailEquipRegion)) {
@@ -1238,6 +1330,7 @@ class TftOperator {
                 // 使用模板匹配识别装备（复用装备栏的识别逻辑）
                 // matchEquip 内部会将图像缩放到 24x24 以匹配模板尺寸
                 const matchResult = templateMatcher.matchEquip(targetMat);
+                if (!matchResult) allSlotsKnown = false;
 
                 // 过滤掉空槽位，只保留实际装备
                 if (matchResult && matchResult.name !== "空槽位") {
@@ -1255,6 +1348,7 @@ class TftOperator {
                 }
                 // 注意：如果槽位为空或识别失败，不添加到数组中（棋子可能没有装备或只有 1-2 件）
             } catch (e: any) {
+                allSlotsKnown = false;
                 logger.warn(`[详情面板装备 ${slotName}] 扫描异常: ${e.message}`);
             } finally {
                 // 释放 OpenCV Mat 内存，防止内存泄漏
@@ -1264,16 +1358,14 @@ class TftOperator {
             }
         }
 
-        return equips;
+        return {equips, allSlotsKnown};
     }
 
     /**
      * 检查指定商店槽位是否为空
      * @param slotIndex 槽位索引 (0-4)
      * @returns true 表示槽位为空（购买成功），false 表示还有棋子（购买失败）
-     * @description 复用 templateMatcher.matchChampion 的空槽检测逻辑
-     *              matchChampion 内部会先调用 isEmptySlot 快速检测空槽
-     *              如果返回 "empty" 则表示槽位为空
+     * @description 只检查名称区域是否为空，跳过整套英雄模板匹配
      */
     public async isShopSlotEmpty(slotIndex: ShopSlotIndex): Promise<boolean> {
         // 槽位索引 0-4 对应 SLOT_1 到 SLOT_5
@@ -1283,16 +1375,12 @@ class TftOperator {
         // 截图并转为灰度图
         const processedPng = await screenCapture.captureRegionAsPng(region);
         const mat = await screenCapture.pngBufferToMat(processedPng);
-        if (mat.channels() > 1) {
-            cv.cvtColor(mat, mat, cv.COLOR_RGBA2GRAY);
+        try {
+            if (mat.channels() > 1) cv.cvtColor(mat, mat, cv.COLOR_RGBA2GRAY);
+            return templateMatcher.isEmptySlot(mat);
+        } finally {
+            mat.delete();
         }
-
-        // matchChampion 内部会先检测空槽，空槽返回 "empty"
-        const result = templateMatcher.matchChampion(mat);
-        mat.delete();
-
-        // 返回 "empty" 或 null 都表示槽位为空
-        return result === "empty" || result === null;
     }
 
     /**
@@ -1372,7 +1460,10 @@ class TftOperator {
      * @description 通过右键点击棋子，识别详情面板中的英雄名和星级
      * @returns 备战席棋子数组 (空槽位为 null)
      */
-    public async getBenchInfo(): Promise<(BenchUnit | null)[]> {
+    public async getBenchInfo(
+        canContinue: () => boolean = () => true,
+        knownOccupied?: ReadonlySet<BenchLocation>,
+    ): Promise<(BenchUnit | null)[]> {
         const benchUnits: (BenchUnit | null)[] = [];
         // 获取当前赛季对应的棋子数据集
         const chessData = this.getActiveChessData();
@@ -1381,22 +1472,29 @@ class TftOperator {
         this.lastBenchOccupiedSlots = new Set([...occupiedSlots] as BenchLocation[]);
 
         for (const benchSlot of Object.keys(benchSlotPoints)) {
+            if (!canContinue()) break;
             // 有血条的一定是棋子；没有血条的可能是空格子，也可能是锻造器（没有血条）。
             // 和默认棋盘的空格模板一样就是空的，不用点；不一样再用左键拿起来试
             const hasUnit = occupiedSlots.has(benchSlot);
             const clickPoint = benchSlotPoints[benchSlot as keyof typeof benchSlotPoints];
 
             if (!hasUnit) {
+                if (knownOccupied && !knownOccupied.has(benchSlot as BenchLocation)) {
+                    benchUnits.push(null);
+                    continue;
+                }
                 const benchRegion = screenCapture.toAbsoluteRegion(benchSlotRegion[benchSlot as keyof typeof benchSlotRegion]);
                 const heldForgeType = await this.isBenchSlotEmpty(benchSlot, benchRegion)
                     ? null
-                    : await this.identifyByPickingUp(clickPoint, benchSlot);
+                    : await this.identifyByPickingUp(clickPoint, benchSlot, canContinue);
+                if (!canContinue()) break;
 
                 if (heldForgeType === null) {
                     logger.info(`[备战席槽位 ${benchSlot.slice(-1)}] 检测为空，跳过点击`);
                     benchUnits.push(null);
                     continue;
                 }
+                this.lastBenchOccupiedSlots.add(benchSlot as BenchLocation);
                 if (heldForgeType !== ItemForgeType.NONE) {
                     benchUnits.push(this.createForgeBenchUnit(benchSlot, heldForgeType, chessData));
                     continue;
@@ -1404,21 +1502,23 @@ class TftOperator {
             }
 
             // 右键点击槽位显示详细信息
-            const { tftUnit, forgeType, cleanName, namePng } = await this.inspectUnit(
+            const { tftUnit, forgeType, cleanName } = await this.inspectUnit(
                 clickPoint,
                 `备战席槽位 ${benchSlot.slice(-1)}`,
                 chessData,
                 // 只有没血条的才可能是锻造器。从槽位名称中提取槽位索引 (SLOT_1 -> 1, SLOT_9 -> 9)
-                hasUnit ? undefined : parseInt(benchSlot.slice(-1))
+                hasUnit ? undefined : parseInt(benchSlot.slice(-1)),
+                canContinue,
             );
+            if (!canContinue()) break;
 
             if (tftUnit) {
                 // 识别星级
-                const starLevel = await this.getDetailPanelStarLevel();
-
-                // 识别棋子携带的装备（详情面板右键后已显示，直接读取即可）
-                const equips = await this.getDetailPanelEquips();
-
+                const [starLevel, equips] = await Promise.all([
+                    this.getDetailPanelStarLevel(),
+                    this.getDetailPanelEquips(),
+                ]);
+                if (!canContinue()) break;
                 await this.closeDetailPanel();
 
                 logger.debug(
@@ -1434,19 +1534,16 @@ class TftOperator {
                     equips,
                 });
             } else {
-                // 关闭浮窗：再次右键点击同一位置，避免浮窗遮挡后续槽位的检测
-                await mouseController.clickAt(clickPoint, MouseButtonType.RIGHT);
-                await sleep(TOOLTIP_CLOSE_SETTLE_MS); // 等待 UI 渲染完成
-                
                 if (forgeType !== ItemForgeType.NONE) {
+                    // 再点同一格关闭锻造器提示。
+                    await mouseController.clickInFrames(clickPoint, MouseButtonType.RIGHT);
+                    await sleep(TOOLTIP_CLOSE_SETTLE_MS);
                     benchUnits.push(this.createForgeBenchUnit(benchSlot, forgeType, chessData));
                 } else {
-                    // 英雄和锻造器都识别失败，说明是误识别（空槽位被误判为有棋子）
-                    this.handleRecognitionFailure("bench", benchSlot.slice(-1), cleanName, namePng);
+                    // 没识别出身份不等于空位；保留占位，不能出售或拖到这格。
+                    this.handleRecognitionFailure("bench", benchSlot.slice(-1), cleanName);
                     benchUnits.push(null);
-                    
-                    // 归位小小英雄：右键点击空槽位会导致小小英雄走过去，影响后续识别
-                    await this.selfResetPosition();
+                    if (canContinue()) await this.closeDetailPanel();
                 }
             }
         }
@@ -1479,13 +1576,31 @@ class TftOperator {
         };
     }
 
+    /** 卖牌前必须复核身份、星级和空装备，不能只按缓存坐标出售。 */
+    public async confirmUnequippedBenchUnit(location: BenchLocation, expectedName: string,
+                                            canContinue: () => boolean, expectedStars = 1): Promise<boolean> {
+        this.ensureInitialized();
+        if (!canContinue() || !(await this.getBenchOccupiedSlots()).has(location) || !canContinue()) return false;
+        try {
+            const {tftUnit} = await this.inspectUnit(benchSlotPoints[location], `复核备战席 ${location}`,
+                this.getActiveChessData(), undefined, canContinue, true);
+            if (tftUnit?.displayName !== expectedName || !canContinue()) return false;
+            const [stars, {equips, allSlotsKnown}] = await Promise.all([
+                this.getDetailPanelStarLevel(), this.readDetailPanelEquipSlots(),
+            ]);
+            return canContinue() && stars === expectedStars && allSlotsKnown && equips.length === 0;
+        } finally {
+            if (canContinue()) await this.closeDetailPanel();
+        }
+    }
+
     /**
      * 获取当前棋盘上的棋子信息
      * @description 通过右键点击棋子，识别详情面板中的英雄名和星级
      *              棋盘为 4 行 7 列，共 28 个槽位
      * @returns 棋盘棋子数组 (空槽位为 null)
      */
-    public async getFightBoardInfo(): Promise<(BoardUnit | null)[]> {
+    public async getFightBoardInfo(canContinue: () => boolean = () => true): Promise<(BoardUnit | null)[]> {
         logger.info("[TftOperator] 正在扫描棋盘上的 28 个槽位...");
         const boardUnits: (BoardUnit | null)[] = [];
         // 获取当前赛季对应的棋子数据集
@@ -1496,6 +1611,7 @@ class TftOperator {
 
         // 遍历所有棋盘槽位 (R1_C1 ~ R4_C7)
         for (const boardSlot of Object.keys(fightBoardSlotPoint)) {
+            if (!canContinue()) break;
             // 头顶没有血条的是空格子
             if (!occupiedSlots.has(boardSlot)) {
                 logger.debug(`[棋盘槽位 ${boardSlot}] 检测为空，跳过点击`);
@@ -1505,15 +1621,18 @@ class TftOperator {
 
             // 右键点击槽位显示详细信息
             const clickPoint = fightBoardUnitPoint[boardSlot as keyof typeof fightBoardUnitPoint];
-            const { tftUnit, cleanName, namePng } = await this.inspectUnit(clickPoint, `棋盘槽位 ${boardSlot}`, chessData);
+            const { tftUnit, cleanName } = await this.inspectUnit(
+                clickPoint, `棋盘槽位 ${boardSlot}`, chessData, undefined, canContinue,
+            );
+            if (!canContinue()) break;
 
             if (tftUnit) {
                 // 识别星级
-                const starLevel = await this.getDetailPanelStarLevel();
-
-                // 识别棋子携带的装备（详情面板右键后已显示，直接读取即可）
-                const equips = await this.getDetailPanelEquips();
-
+                const [starLevel, equips] = await Promise.all([
+                    this.getDetailPanelStarLevel(),
+                    this.getDetailPanelEquips(),
+                ]);
+                if (!canContinue()) break;
                 await this.closeDetailPanel();
 
                 logger.debug(
@@ -1530,11 +1649,10 @@ class TftOperator {
                 });
             } else {
                 // 识别失败
-                this.handleRecognitionFailure("board", boardSlot, cleanName, namePng);
+                this.handleRecognitionFailure("board", boardSlot, cleanName);
                 boardUnits.push(null);
 
-                // 归位小小英雄：右键点击空格子会导致小小英雄走上棋盘，影响后续识别
-                await this.selfResetPosition();
+                if (canContinue()) await this.closeDetailPanel();
             }
         }
 
@@ -1559,8 +1677,10 @@ class TftOperator {
             return null;
         }
 
-        const starLevel = await this.getDetailPanelStarLevel();
-        const equips = await this.getDetailPanelEquips();
+        const [starLevel, equips] = await Promise.all([
+            this.getDetailPanelStarLevel(),
+            this.getDetailPanelEquips(),
+        ]);
         await this.closeDetailPanel();
         return {location, tftUnit, starLevel, equips};
     }
@@ -1873,9 +1993,9 @@ class TftOperator {
      * @param slotKey 槽位 key，用于日志
      * @returns 空格子为 null；有东西但不知道是什么为 NONE，需要再右键看
      */
-    private async identifyByPickingUp(point: SimplePoint, slotKey: string): Promise<ItemForgeType | null> {
+    private async identifyByPickingUp(point: SimplePoint, slotKey: string, canContinue: () => boolean): Promise<ItemForgeType | null> {
         // 商店本来就没显示，没法判断，交给右键去看
-        if (!await this.isBuyExpIconVisible()) return ItemForgeType.NONE;
+        if (!canContinue() || !await this.isBuyExpIconVisible() || !canContinue()) return ItemForgeType.NONE;
 
         const startedAt = Date.now();
         const identifyHeld = async (timeoutMs: number): Promise<ItemForgeType | null> => {
@@ -1895,9 +2015,9 @@ class TftOperator {
         }
 
         // 松开后会放回原位；如果还拿着，原地再点一下放下
-        for (let attempt = 1; attempt <= 3; attempt++) {
+        for (let attempt = 1; attempt <= 3 && canContinue(); attempt++) {
             if (await this.waitForBuyExpIcon(true, PUT_DOWN_TIMEOUT_MS)) return forgeType;
-            await mouseController.clickInFrames(point, MouseButtonType.LEFT);
+            if (canContinue()) await mouseController.clickInFrames(point, MouseButtonType.LEFT);
         }
         logger.warn(`[TftOperator] 槽位 ${slotKey} 拿起的东西没有放下`);
         return forgeType;
@@ -2305,62 +2425,34 @@ class TftOperator {
         }
     }
 
-    /**
-     * 处理识别失败的情况
-     * @param type 识别类型 (shop/bench)
-     * @param slot 槽位标识
-     * @param recognizedName 识别到的名称
-     * @param imageBuffer 截图 Buffer
-     */
-    private handleRecognitionFailure(
-        type: "shop" | "bench" | "board",
-        slot: string | number,
-        recognizedName: string | null,
-        _imageBuffer: Buffer
-    ): void {
-        if (recognizedName === "empty") {
-            logger.debug(`[${type}槽位 ${slot}] 识别为空槽位`);
-        } else if (recognizedName && recognizedName.length > 0) {
-            logger.warn(`[${type}槽位 ${slot}] 匹配到模板但名称未知: ${recognizedName}`, true);
-        } else {
-            logger.warn(`[${type}槽位 ${slot}] 识别失败`, true);
-            // 【已注释】保存识别失败的截图到本地，用于排查问题
-            // const filename = `fail_${type}_slot_${slot}_${Date.now()}.png`;
-            // fs.writeFileSync(path.join(this.failChampionTemplatePath, filename), imageBuffer);
-            //logger.warn(`[${type}槽位 ${slot}] 识别失败，兜底判定为空槽位`);
-        }
+    /** 被动复核期间前台窗口必须还是原游戏窗口，坐标也必须仍有效。 */
+    private async bindCurrentGameView(): ReturnType<typeof tftWindowLocator.bindForegroundClient> {
+        const view = await tftWindowLocator.bindForegroundClient();
+        const expected = gameGeometry.clientRect;
+        return view && expected && view.rect.left === expected.left && view.rect.top === expected.top &&
+            view.rect.width === expected.width && view.rect.height === expected.height ? view : null;
     }
 
-    /**
-     * 保存识别失败的图片
-     * @param type 类型标识
-     * @param slot 槽位标识
-     * @param mat OpenCV Mat 对象
-     * @param channels 通道数
-     */
-    private async saveFailedImage(
-        type: string,
-        slot: string,
-        mat: cv.Mat,
-        channels: 3 | 4
-    ): Promise<void> {
-        try {
-            const fileName = `${type}_${slot}_${Date.now()}.png`;
-            const pngBuffer = await sharp(mat.data, {
-                raw: {
-                    width: mat.cols,
-                    height: mat.rows,
-                    channels,
-                },
-            })
-                .png()
-                .toBuffer();
+    /** 仅 Debug 对局生效；不抢焦点，不截整个桌面。 */
+    public captureDiagnostic(reason: string): void {
+        if (settingsStore.get('showDebugPage') !== true || settingsStore.get('debugGameScreenshotsEnabled') !== true) return;
+        logger.captureGameDiagnostic(reason, async () => {
+            const view = await tftWindowLocator.bindForegroundClient();
+            if (!view) return null;
+            const {left, top, width, height} = view.rect;
+            const png = await screenCapture.captureRegionAsPng(new Region(left, top, width, height), false);
+            return await view.isCurrent() && settingsStore.get('showDebugPage') &&
+                settingsStore.get('debugGameScreenshotsEnabled') ? png : null;
+        });
+    }
 
-            fs.writeFileSync(path.join(this.equipTemplatePath, fileName), pngBuffer);
-            logger.info(`[TftOperator] 已保存失败样本: ${fileName}`);
-        } catch (e) {
-            logger.error(`[TftOperator] 保存失败样本出错: ${e}`);
+    private handleRecognitionFailure(type: "shop" | "bench" | "board", slot: string | number, recognizedName: string | null): void {
+        if (recognizedName === "empty") {
+            logger.debug(`[${type}槽位 ${slot}] 识别为空槽位`);
+            return;
         }
+        logger.warn(`[${type}槽位 ${slot}] 识别失败${recognizedName ? `: ${recognizedName}` : ''}`, true);
+        this.captureDiagnostic(`recognition-${type}-${slot}`);
     }
 
     /**
@@ -2373,12 +2465,17 @@ class TftOperator {
      * const levelInfo = await operator.getLevelInfo();
      * // 返回: { level: 4, currentXp: 4, totalXp: 6 }
      */
-    public async getLevelInfo(): Promise<{ level: number; currentXp: number; totalXp: number } | null> {
+    public async getLevelInfo(previous: LevelReading | null = null): Promise<LevelReading | null> {
         this.ensureInitialized();
+        const season = getSeasonIdByMode(this.activeMode);
+        const accepts = (reading: LevelReading) => {
+            const expected = expectedLevelXp(season, reading.level);
+            return isUsableLevelXp(reading, previous) && (expected === undefined || reading.totalXp === expected);
+        };
 
         if (this.shouldUseNative()) {
             const frame = await nativeVision.observe();
-            if (frame?.level) {
+            if (frame?.level && accepts(frame.level)) {
                 logger.debug(`[TftOperator] 原生等级识别: ${frame.level.level} 级 ${frame.level.currentXp}/${frame.level.totalXp}`);
                 return frame.level;
             }
@@ -2391,123 +2488,225 @@ class TftOperator {
             const absoluteRegion = screenCapture.toAbsoluteRegion(levelRegion);
 
             // 2. 截图并 OCR 识别
-            // S18 的经验值（"4/20"）字小且偏暗，默认阈值 160 会把笔画抹掉，调低到 120
-            const pngBuffer = await screenCapture.captureRegionAsPng(absoluteRegion, true, LEVEL_OCR_OPTIONS);
-            const text = await ocrService.recognize(pngBuffer, OcrWorkerType.LEVEL);
-            
-            // logger.info(`[TftOperator] 等级区域 OCR 结果: "${text}"`);
+            // S18 的经验值（"4/20"）字小且偏暗，默认阈值 160 会把笔画抹掉，调低到 120。
+            // 解析失败时再换一档预处理重试，避免一帧识别失败就丢掉本回合的等级。
+            const attempts = [LEVEL_OCR_OPTIONS, ...LEVEL_OCR_FALLBACK_OPTIONS];
+            const recognizedTexts: string[] = [];
 
-            // 3. 解析文本，格式示例: "4级  4/6" 或 "4级 4/6"
-            // 正则匹配: 数字 + "级" + 空格 + 数字 + "/" + 数字
-            const match = text.match(/(\d+)\s*级\s*(\d+)\s*\/\s*(\d+)/);
-            
-            if (match) {
-                const level = parseInt(match[1], 10);
-                const currentXp = parseInt(match[2], 10);
-                const totalXp = parseInt(match[3], 10);
+            // 3. 先对每一档预处理做严格解析：只要有一个阈值能读出完整的 "N级 X/Y"，
+            //    就使用真实读数，避免容错修复把本来就正确的数字“修”成别的值。
+            for (const options of attempts) {
+                const pngBuffer = await screenCapture.captureRegionAsPng(absoluteRegion, true, options);
+                const text = await ocrService.recognize(pngBuffer, OcrWorkerType.LEVEL);
+                recognizedTexts.push(text);
 
-                logger.info(`[TftOperator] 等级解析成功: Lv.${level}, 经验 ${currentXp}/${totalXp}`);
-                
-                return { level, currentXp, totalXp };
+                const parsed = this.parseLevelOcrText(text, false);
+                if (parsed && accepts(parsed)) {
+                    logger.info(
+                        `[TftOperator] 等级解析成功: Lv.${parsed.level}, ` +
+                        `经验 ${parsed.currentXp}/${parsed.totalXp}`
+                    );
+                    return parsed;
+                }
             }
 
-            // 4. 兜底策略：当 "/" 被误识别为 "1" 时，尝试修复
-            // 例如 "4级 416" 应该是 "4级 4/6"，"4级 12116" 应该是 "4级 12/16"
-            const fallbackResult = this.tryFixMisrecognizedXp(text);
-            if (fallbackResult) {
-                logger.info(
-                    `[TftOperator] 等级解析成功(兜底修复): Lv.${fallbackResult.level}, ` +
-                    `经验 ${fallbackResult.currentXp}/${fallbackResult.totalXp}`
-                );
-                return fallbackResult;
+            // 比较不同预处理的修复代价，例如「2760」比「2560」更像带斜杠的 2/60。
+            const repaired = recognizedTexts
+                .map(text => this.parseLevelOcrText(text))
+                .filter(result => result !== null)
+                .filter(accepts)
+                .sort((a, b) => (a.repairCost ?? 0) - (b.repairCost ?? 0))[0];
+            if (repaired) {
+                const {level, currentXp, totalXp} = repaired;
+                logger.info(`[TftOperator] 等级解析成功(容错修复): Lv.${level}, 经验 ${currentXp}/${totalXp}`);
+                return {level, currentXp, totalXp};
             }
 
-            logger.warn(`[TftOperator] 等级解析失败，无法匹配格式: "${text}"`);
+            const visibleLevels = new Set(recognizedTexts
+                .map(text => Number(this.normalizeLevelOcrText(text).match(/^(10|[1-9])\s*级/)?.[1]))
+                .filter(Number.isFinite));
+            if (visibleLevels.size === 1) {
+                const [level] = visibleLevels;
+                logger.debug(`[TftOperator] 已识别 Lv.${level}，经验值无法校验，OCR: ${JSON.stringify(recognizedTexts)}`);
+                this.captureDiagnostic('recognition-xp');
+                return {level, currentXp: 0, totalXp: 0};
+            }
+            logger.warn(
+                `[TftOperator] 等级解析失败，OCR 结果: ${recognizedTexts.map(text => `"${text}"`).join(' / ')}`
+            );
+            this.captureDiagnostic('recognition-level');
             return null;
         } catch (error) {
             logger.error(`[TftOperator] 获取等级信息异常: ${error}`);
+            this.captureDiagnostic('recognition-level');
             return null;
         }
     }
 
     /**
-     * 尝试修复 "/" 被误识别的经验值
-     * @param text OCR 识别的原始文本
-     * @returns 修复后的等级信息，无法修复返回 null
-     * 
-     * @description TFT 经验值规则：
-     * - totalXp 只有固定的几个值: 2, 6, 10, 20, 36, 48, 76, 84
-     * - currentXp 范围是 0 ~ totalXp-1（可以是奇数，比如通过任务/战斗获得 1 点经验）
-     * - currentXp 和 totalXp 最多都是两位数
-     * 
-     * "/" 可能被误识别为 "1"、"7" 或 "0"：
-     * - "4/6" → "416" 或 "476" 或 "406"
-     * - "16/76" → "16176" 或 "16776" 或 "16076"
-     * 
-     * "/" 也可能整个丢失：
-     * - "0/10" → "010"
+     * 解析等级区域 OCR 文本
+     * @param rawText OCR 识别的原始文本，例如 "5级 4/20"、"5级 0718"
+     * @param allowFuzzy 严格匹配失败后是否尝试容错修复
+     * @returns 等级信息，无法解析返回 null
      *
-     * 修复策略：
-     * 1. 匹配 "X级 数字串" 格式
-     * 2. 先假设 "/" 被误识别，遍历数字串里可能是 "/" 的字符；都不合法再假设 "/" 丢失，遍历所有切分位置
-     * 3. 检查切分后的 currentXp 和 totalXp 是否符合规则
+     * @description 解析分两层：
+     * 1. 严格匹配 "N级 X/Y"；
+     * 2. allowFuzzy 时，把 "级" 之后的数字串交给 parseMisrecognizedXp，
+     *    兼容 "/" 被识别成 1/7/0、末尾数字被识别成 8/6 等情况。
      */
-    private tryFixMisrecognizedXp(text: string): { level: number; currentXp: number; totalXp: number } | null {
-        // TFT 各等级升级所需经验（totalXp 的所有合法值）
-        // 等级3=2, 等级4=6, 等级5=10, 等级6=20, 等级7=36, 等级8=60, 等级9=68, 等级10=68
-        const VALID_TOTAL_XP = new Set([2, 6, 10, 20, 36, 60, 68]);
-        
-        // "/" 可能被误识别的字符（斜杠形状类似 1、7，有时也会识别成 0）
-        const SLASH_MISRECOGNIZED_CHARS = ['1', '7', '0'];
+    private parseLevelOcrText(
+        rawText: string,
+        allowFuzzy: boolean = true,
+    ): {level: number; currentXp: number; totalXp: number; repairCost?: number} | null {
+        const text = this.normalizeLevelOcrText(rawText);
+        if (!text) return null;
 
-        // 匹配 "X级 纯数字" 格式（没有 / 的情况）
-        const match = text.match(/(\d+)\s*级\s*(\d+)/);
-        if (!match) return null;
+        const levelMatch = text.match(/(\d{1,2})\s*级/);
+        let level: number | null = levelMatch ? parseInt(levelMatch[1], 10) : null;
 
-        const level = parseInt(match[1], 10);
-        const xpDigits = match[2]; // 例如 "416" 或 "576"
+        // "级" 偶尔会被漏识别：如果文本以 1-2 位数字开头，先把第一段当作等级
+        if (level === null) {
+            const leading = text.match(/^(\d{1,2})/);
+            if (leading) level = parseInt(leading[1], 10);
+        }
 
-        // 校验切分结果，不合法返回 null
-        const parseXp = (currentXpStr: string, totalXpStr: string) => {
-            // 跳过空字符串或以 0 开头的多位数（如 "06"）
-            if (!currentXpStr || !totalXpStr) return null;
-            if (currentXpStr.length > 1 && currentXpStr[0] === '0') return null;
-            if (totalXpStr.length > 1 && totalXpStr[0] === '0') return null;
+        // TFT 人口等级范围 1-10；超出范围说明整段文本识别错误，不要猜
+        if (level === null || !Number.isInteger(level) || level < 1 || level > 10) return null;
 
-            const currentXp = parseInt(currentXpStr, 10);
-            const totalXp = parseInt(totalXpStr, 10);
-
-            // totalXp 必须是合法值（这是最严格的约束），且当前经验不能超过升级所需
-            if (!VALID_TOTAL_XP.has(totalXp) || currentXp >= totalXp) return null;
-            return { level, currentXp, totalXp };
-        };
-
-        // 1. "/" 被误识别成了别的字符
-        for (let i = 1; i < xpDigits.length; i++) {
-            if (!SLASH_MISRECOGNIZED_CHARS.includes(xpDigits[i])) continue;
-
-            const result = parseXp(xpDigits.substring(0, i), xpDigits.substring(i + 1));
-            if (result) {
-                logger.debug(
-                    `[TftOperator] 兜底修复: "${xpDigits}" → "${result.currentXp}/${result.totalXp}" ` +
-                    `(在位置 ${i} 处将 "${xpDigits[i]}" 还原为 "/")`
-                );
-                return result;
+        // 第一层：严格匹配 "N级 X/Y"
+        const direct = text.match(/级\s*(\d{1,2})\s*\/\s*(\d{1,3})$/);
+        const expectedTotal = expectedLevelXp(getSeasonIdByMode(this.activeMode), level);
+        if (direct) {
+            const currentXp = parseInt(direct[1], 10);
+            const totalXp = parseInt(direct[2], 10);
+            if (this.isPlausibleXp(currentXp, totalXp) && (expectedTotal === undefined || totalXp === expectedTotal)) {
+                return { level, currentXp, totalXp };
+            }
+            if (allowFuzzy && expectedTotal !== undefined && currentXp < expectedTotal &&
+                hasDuplicatedXpSeparator(direct[2], expectedTotal)) {
+                return {level, currentXp, totalXp: expectedTotal, repairCost: 0.5};
             }
         }
 
-        // 2. "/" 整个丢失
-        for (let i = 1; i < xpDigits.length; i++) {
-            const result = parseXp(xpDigits.substring(0, i), xpDigits.substring(i));
-            if (result) {
-                logger.debug(
-                    `[TftOperator] 兜底修复: "${xpDigits}" → "${result.currentXp}/${result.totalXp}" (在位置 ${i} 处补上 "/")`
-                );
-                return result;
+        // 第二层：取 "级" 之后的数字串做容错切分
+        if (!allowFuzzy) return null;
+
+        const levelIndex = text.indexOf('级');
+        const levelPrefixLength = levelMatch
+            ? levelMatch[0].length
+            : (text.match(/^\d{1,2}/)?.[0].length ?? 0);
+        const tail = levelIndex >= 0
+            ? text.slice(levelIndex + 1)
+            : text.slice(levelPrefixLength);
+        const digits = tail.replace(/\D/g, '');
+        if (!digits) return null;
+
+        return this.parseMisrecognizedXp(digits, level, expectedTotal);
+    }
+
+    /**
+     * 归一化等级 OCR 文本
+     * @description 全角数字/斜杠、常见字母误识别（O→0、l→1 等）统一成 ASCII，
+     *              避免 Tesseract 在个别画质下返回看起来正常、但正则匹配不上的字符。
+     */
+    private normalizeLevelOcrText(text: string): string {
+        return text
+            .replace(/[０-９]/g, char => String.fromCharCode(char.charCodeAt(0) - 0xFEE0))
+            .replace(/[／⁄∕丨¦∣]/g, '/')
+            .replace(/級/g, '级')
+            // 字符白名单里没有字母，但某些模型/语言包仍可能吐出形状相近的字母
+            .replace(/[Oo]/g, '0')
+            .replace(/[Il|!]/g, '1')
+            .replace(/[Ss]/g, '5')
+            .replace(/[Bb]/g, '8')
+            .replace(/[Zz]/g, '2')
+            .replace(/[Gg]/g, '6')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    /** 经验值是否合理：0 <= current < total，且 total 在一个可解释的范围内 */
+    private isPlausibleXp(currentXp: number, totalXp: number): boolean {
+        return Number.isInteger(currentXp) && Number.isInteger(totalXp) &&
+            currentXp >= 0 && totalXp >= 2 && totalXp <= 200 && currentXp < totalXp;
+    }
+
+    /**
+     * 修复被误识别的经验值
+     * @param digits "级" 之后的纯数字串，例如 "416"、"0718"
+     * @param level 当前等级（用于缩小 totalXp 的候选范围）
+     * @returns 修复后的等级信息，无法修复返回 null
+     *
+     * @description 常见误识别：
+     * - "/" → "1" / "7" / "0"： "4/6" → "416"、"0/10" → "0718"
+     * - 末尾数字 → "8" / "6"：  "0/10" 的 "10" 可能被读成 "18"
+     * - "/" 整个丢失：          "0/10" → "010"
+     *
+     * 修复时同时尝试“把某个字符当成斜杠”和“在某个位置补上斜杠”，
+     * 并用该等级可能的 totalXp 做一次一位数字容错匹配，避免严格相等导致修复失败。
+     */
+    private parseMisrecognizedXp(
+        digits: string,
+        level: number,
+        expectedTotal?: number,
+    ): {level: number; currentXp: number; totalXp: number; repairCost: number} | null {
+        const candidates = expectedTotal !== undefined ? [expectedTotal] : LEVEL_XP_TOTAL_CANDIDATES[level] ?? [];
+        const primaryTotal = candidates[0];
+        // 斜杠可能被识别成的字符（形状接近 1/7/0 或竖线）
+        const slashLike = new Set(['1', '7', '0', '/', '\\', '|', '!', 'l', 'I']);
+
+        // 用对象包一层：TypeScript 不会追踪闭包内的赋值，直接写 let 在 if 分支里可能被收窄成 null
+        const best: { value: { currentXp: number; totalXp: number; cost: number } | null } = { value: null };
+
+        const consider = (currentStr: string, totalStr: string, slashRestored: boolean) => {
+            if (!/^\d{1,2}$/.test(currentStr) || !/^\d{1,3}$/.test(totalStr)) return;
+            // 跳过 "06" 这类以 0 开头的多位数
+            if (currentStr.length > 1 && currentStr[0] === '0') return;
+            if (totalStr.length > 1 && totalStr[0] === '0') return;
+
+            const currentXp = parseInt(currentStr, 10);
+            for (const expectedTotal of candidates) {
+                const distance = this.digitDistance(totalStr, String(expectedTotal));
+                if (distance > 1) continue;
+                if (currentXp >= expectedTotal) continue;
+
+                // 斜杠还原成功最可信；偏离该等级首选 XP 曲线只作为很轻的惩罚
+                const cost = distance + (slashRestored ? 0 : 1) + (expectedTotal === primaryTotal ? 0 : 0.25);
+                if (!best.value || cost < best.value.cost) {
+                    best.value = { currentXp, totalXp: expectedTotal, cost };
+                }
             }
+        };
+
+        for (let i = 1; i < digits.length; i++) {
+            // 情况 1：digits[i] 就是被误识别的 "/"
+            if (slashLike.has(digits[i])) {
+                consider(digits.slice(0, i), digits.slice(i + 1), true);
+            }
+            // 情况 2："/" 整个丢失，在第 i 位补上
+            consider(digits.slice(0, i), digits.slice(i), false);
+        }
+
+        if (best.value) {
+            const {currentXp, totalXp, cost} = best.value;
+            return {level, currentXp, totalXp, repairCost: cost};
         }
 
         return null;
+    }
+
+    /**
+     * 两位数字串的“一位容错”距离
+     * @description 长度相同按逐位比较；长度不同时直接视为不匹配（距离 > 1），
+     *              避免把 "8" 和 "10" 这种长度不同的结果误判成高置信度修复。
+     */
+    private digitDistance(a: string, b: string): number {
+        if (a.length !== b.length) return Math.abs(a.length - b.length) + 1;
+        let distance = 0;
+        for (let i = 0; i < a.length; i++) {
+            if (a[i] !== b[i]) distance++;
+        }
+        return distance;
     }
 
     /**
@@ -2520,61 +2719,40 @@ class TftOperator {
      * const coins = await operator.getCoinCount();
      * // 返回: 50 (当前持有 50 金币)
      */
-    public async getCoinCount(): Promise<number | null> {
+    public async getCoinCount(reference: number | null = null): Promise<number | null> {
         this.ensureInitialized();
 
         if (this.shouldUseNative()) {
             const frame = await nativeVision.observe();
-            if (frame && frame.gold !== null) {
+            if (frame?.gold !== null && frame?.gold !== undefined && readGoldDigits(String(frame.gold)) !== null &&
+                !goldReadingNeedsConfirmation(frame.gold, reference)) {
                 logger.debug(`[TftOperator] 原生金币识别: ${frame.gold}`);
                 return frame.gold;
             }
-            logger.debug('[TftOperator] 原生金币不可用，回退原版 OCR');
         }
 
         try {
-            // 1. 计算金币区域的绝对坐标
-            const coinRegion = this.hud.coinRegion;
-            const absoluteRegion = screenCapture.toAbsoluteRegion(coinRegion);
-
-            // 2. 截图并 OCR 识别
-            // 复用 GAME_STAGE worker，因为金币只会是 0-9 的数字
-            // S18 的金币图标紧挨着数字、随数字位数一起移动，没法靠裁剪排除，用 RGB 最小值灰度把它压暗
-            const pngBuffer = await screenCapture.captureRegionAsPng(absoluteRegion, true, COIN_OCR_OPTIONS);
-            const text = await ocrService.recognize(pngBuffer, OcrWorkerType.GAME_STAGE);
-
-            // 3. 解析数字（去除空格和非数字字符）
-            const cleanText = text.replace(/\D/g, "");
-
-            if (cleanText.length > 0) {
-                const coinCount = parseInt(cleanText, 10);
-                logger.info(`[TftOperator] 金币识别成功: ${coinCount}`);
-                return coinCount;
+            const region = screenCapture.toAbsoluteRegion(this.hud.coinRegion);
+            const read = async (options: OcrPreprocessOptions) => {
+                const png = await screenCapture.captureRegionAsPng(region, true, options);
+                return ocrService.recognize(png, OcrWorkerType.GAME_STAGE);
+            };
+            const firstText = await read(COIN_OCR_OPTIONS);
+            const first = readGoldDigits(firstText);
+            if (first !== null && !goldReadingNeedsConfirmation(first, reference)) {
+                logger.info(`[TftOperator] 金币识别成功: ${first}`);
+                return first;
             }
 
-            // 4. 识别失败：可能有弹窗/海克斯选择/事件遮挡，尝试点击关闭遮挡
-            logger.warn(`[TftOperator] 金币解析失败，OCR 结果: "${text}"，尝试点击关闭遮挡...`);
-            
-            // 4.1 先点击海克斯槽位 2（可能是海克斯选择弹窗遮挡了金币区域）
-            await mouseController.clickAt(hexSlot.SLOT_2, MouseButtonType.LEFT);
-            await sleep(50);
-
-            // 4.2 再点击商店槽位 3 关闭可能的其他遮挡弹窗/事件
-            await this.buyAtSlot(3);
-            await sleep(100);  // 等待弹窗关闭动画
-
-            // 5. 重新尝试识别一次
-            const retryBuffer = await screenCapture.captureRegionAsPng(absoluteRegion, true, COIN_OCR_OPTIONS);
-            const retryText = await ocrService.recognize(retryBuffer, OcrWorkerType.GAME_STAGE);
-            const retryClean = retryText.replace(/\D/g, "");
-
-            if (retryClean.length > 0) {
-                const coinCount = parseInt(retryClean, 10);
-                logger.info(`[TftOperator] 金币重试识别成功: ${coinCount}`);
-                return coinCount;
+            await sleep(120);
+            const retryText = await read({grayscale: 'luminance', threshold: 130});
+            const second = readGoldDigits(retryText);
+            if (second !== null && (first === second || !goldReadingNeedsConfirmation(second, reference))) {
+                logger.info(`[TftOperator] 金币重试识别成功: ${second}`);
+                return second;
             }
-
-            logger.warn(`[TftOperator] 金币重试仍失败，OCR 结果: "${retryText}"`);
+            logger.warn(`[TftOperator] 金币无法确认，参考 ${reference ?? '未知'}，OCR: ${JSON.stringify([firstText, retryText])}`);
+            this.captureDiagnostic('recognition-gold');
             return null;
         } catch (error) {
             logger.error(`[TftOperator] 获取金币数量异常: ${error}`);
@@ -2593,14 +2771,21 @@ class TftOperator {
      * // 返回: [{ x: 450, y: 300, type: 'gold', confidence: 0.92 }, ...]
      */
     public async getLootOrbs(): Promise<LootOrb[]> {
+        return await this.readLootOrbs() ?? [];
+    }
+
+    /** null 表示没有有效画面，不能用来判定法球消失。 */
+    public async readLootOrbs(): Promise<LootOrb[] | null> {
         this.ensureInitialized();
 
-        if (!templateLoader.isReady()) {
-            logger.warn("[TftOperator] 模板未加载完成，跳过战利品球检测");
-            return [];
+        if (!templateLoader.isReady() || templateLoader.getLootOrbTemplates().size === 0) {
+            logger.debug("[TftOperator] 战利品球模板未就绪");
+            return null;
         }
 
         try {
+            const view = await this.bindCurrentGameView();
+            if (!view) return null;
             // 1. 计算战利品掉落区域的绝对坐标
             const absoluteRegion = screenCapture.toAbsoluteRegion(lootRegion);
 
@@ -2608,7 +2793,12 @@ class TftOperator {
             const targetMat = await screenCapture.captureRegionAsMat(absoluteRegion);
 
             // 3. 执行多目标模板匹配
-            const relativeOrbs = templateMatcher.matchLootOrbs(targetMat, y => lootOrbScaleAt(y + lootRegion.leftTop.y));
+            const relativeOrbs = (() => {
+                try { return templateMatcher.matchLootOrbs(targetMat, y => lootOrbScaleAt(y + lootRegion.leftTop.y)); }
+                finally { targetMat.delete(); }
+            })();
+
+            if (!await view.isCurrent()) return null;
 
             // 4. 将相对坐标转换为游戏窗口内的坐标
             const absoluteOrbs: LootOrb[] = relativeOrbs.map((orb) => {
@@ -2621,20 +2811,19 @@ class TftOperator {
                 return { ...orb, x: absX, y: absY };
             });
 
-            // 5. 释放资源
-            targetMat.delete();
-
             logger.info(
                 `[TftOperator] 战利品球检测完成: ` +
                 `普通 ${absoluteOrbs.filter(o => o.type === 'normal').length} 个, ` +
                 `蓝色 ${absoluteOrbs.filter(o => o.type === 'blue').length} 个, ` +
-                `金色 ${absoluteOrbs.filter(o => o.type === 'gold').length} 个`
+                `金色 ${absoluteOrbs.filter(o => o.type === 'gold').length} 个, ` +
+                `彩色 ${absoluteOrbs.filter(o => o.type === 'rainbow').length} 个`
             );
 
             return absoluteOrbs;
         } catch (error) {
             logger.error(`[TftOperator] 战利品球检测异常: ${error}`);
-            return [];
+            this.captureDiagnostic('recognition-orbs');
+            return null;
         }
     }
 
@@ -2709,6 +2898,19 @@ class TftOperator {
     // ========================================================================
 
     /**
+     * 重试拖拽时给目标点加一点随机偏移
+     * @description 第一次拖拽失败后，如果原样再拖一次，可能仍然落在同一个位置失败；
+     *              在目标点周围偏移 ±3~6 参考像素，仍落在目标格/目标区域内。
+     */
+    private jitterPoint(point: SimplePoint, min = 3, max = 6): SimplePoint {
+        const offset = (): number => {
+            const distance = min + Math.random() * (max - min);
+            return Math.round((Math.random() < 0.5 ? -1 : 1) * distance);
+        };
+        return { x: point.x + offset(), y: point.y + offset() };
+    }
+
+    /**
      * 出售指定位置的棋子
      * @param location 棋子当前位置 (备战席 "SLOT_x" 或 棋盘 "Rx_Cx")
      * @description 操作流程：
@@ -2717,7 +2919,9 @@ class TftOperator {
      *              3. 移动到商店区域 (使用 SHOP_SLOT_3 作为卖出点，因为它在中间)
      *              4. 释放左键（卖出）
      */
-    public async sellUnit(location: string): Promise<boolean> {
+    public async sellUnit(location: string, canContinue: () => boolean = () => true,
+                          options: {verifiedBenchSale?: boolean; specialBenchUnit?: boolean} = {}): Promise<boolean> {
+        if (!canContinue()) return false;
         this.ensureInitialized();
 
         let fromPoint: SimplePoint | undefined;
@@ -2746,18 +2950,35 @@ class TftOperator {
             return !(occupied as Set<string>).has(location);
         };
 
+        if (isBench && (options.verifiedBenchSale || options.specialBenchUnit)) {
+            const view = await this.bindCurrentGameView();
+            if (!view || !canContinue() || !await mouseController.drag(fromPoint, sellPoint)) return false;
+            if (options.specialBenchUnit) return await this.confirmSpecialBenchSlotEmpty(location as BenchLocation, canContinue);
+            let missing = 0;
+            for (let attempt = 0; attempt < 4; attempt++) {
+                await sleep(attempt === 0 ? 250 : 150);
+                if (!canContinue() || !await view.isCurrent()) return false;
+                missing = await isGone() ? missing + 1 : 0;
+                if (missing >= 2) return canContinue() && await view.isCurrent();
+            }
+            // 没有再次复核身份，不能再拖同一个坐标。
+            return false;
+        }
+
         await mouseController.drag(fromPoint, sellPoint);
         for (let attempt = 0; attempt < 3; attempt++) {
             await sleep(attempt === 0 ? 250 : 150);
+            if (!canContinue()) return false;
             if (await isGone()) return true;
         }
 
-        // 没确认卖掉时再拖一次；特殊单位（锻造器/时空核心）没有血条，
-        // 上面的占位检查本来就会直接返回 true，不会走到重试。
+        // 旧调试路径没有身份复核，仅在未确认离开该槽时重试一次。
         logger.warn(`[TftOperator] 卖出未确认，重试一次: ${location}`);
-        await mouseController.drag(fromPoint, sellPoint);
+        if (!canContinue()) return false;
+        await mouseController.drag(fromPoint, this.jitterPoint(sellPoint));
         for (let attempt = 0; attempt < 2; attempt++) {
             await sleep(200);
+            if (!canContinue()) return false;
             if (await isGone()) return true;
         }
 
@@ -2778,8 +2999,10 @@ class TftOperator {
      */
     public async moveBenchToBoard(
         benchLocation: BenchLocation,
-        boardLocation: BoardLocation
+        boardLocation: BoardLocation,
+        canContinue: () => boolean = () => true,
     ): Promise<boolean> {
+        if (!canContinue()) return false;
         this.ensureInitialized();
 
         // 获取备战席槽位坐标
@@ -2800,27 +3023,59 @@ class TftOperator {
 
         logger.info(`[TftOperator] 移动棋子: ${benchLocation} -> ${boardLocation}`);
 
-        const drag = () => mouseController.drag(fromPoint, toPoint);
+        const drag = (retry = false) =>
+            mouseController.drag(fromPoint, retry ? this.jitterPoint(toPoint) : toPoint);
         await drag();
 
         // 校验：目标格有棋子、来源备战席变空。游戏偶尔会漏掉一次拖拽，允许重试一次。
         let retried = false;
         for (let attempt = 0; attempt < 4; attempt++) {
             await sleep(attempt === 0 ? 250 : 150);
+            if (!canContinue()) return false;
             const {board, bench} = await this.readOccupancy();
             if (board.has(boardLocation) && !bench.has(benchLocation)) {
                 logger.debug(`[TftOperator] 上场校验通过: ${benchLocation} -> ${boardLocation}`);
                 return true;
             }
-            if (!retried && !board.has(boardLocation) && bench.has(benchLocation)) {
+            if (!retried && !board.has(boardLocation) && bench.has(benchLocation) && canContinue()) {
                 retried = true;
                 logger.debug(`[TftOperator] 上场未生效，重试拖拽: ${benchLocation} -> ${boardLocation}`);
-                await drag();
+                await drag(true);
             }
         }
 
         logger.warn(`[TftOperator] 上场失败或无法确认: ${benchLocation} -> ${boardLocation}`);
+        this.captureDiagnostic(`field-${benchLocation}-${boardLocation}`);
         return false;
+    }
+
+    /** 满席时尝试用备战棋直换场上棋；占位不变，必须重新读出两个槽位的身份和星级。 */
+    public async swapBenchWithBoard(incoming: BenchUnit, outgoing: BoardUnit, canContinue: () => boolean):
+        Promise<{bench: BenchUnit; board: BoardUnit} | null> {
+        const {board, bench} = await this.readOccupancy();
+        if (!canContinue() || !bench.has(incoming.location) || !board.has(outgoing.location)) return null;
+        if (!await mouseController.drag(benchSlotPoints[incoming.location], fightBoardSlotPoint[outgoing.location])) return null;
+        await sleep(260);
+        if (!canContinue()) return null;
+        const read = async (point: SimplePoint) => {
+            try {
+                const {tftUnit} = await this.inspectUnit(point, '换人确认', this.getActiveChessData(), undefined, canContinue, true);
+                if (!tftUnit || !canContinue()) return null;
+                const [starLevel, {equips, allSlotsKnown}] = await Promise.all([this.getDetailPanelStarLevel(), this.readDetailPanelEquipSlots()]);
+                return canContinue() && allSlotsKnown ? {tftUnit, starLevel, equips} : null;
+            } finally {
+                if (canContinue()) await this.closeDetailPanel();
+            }
+        };
+        const boardUnit = await read(fightBoardUnitPoint[outgoing.location]);
+        const benchUnit = canContinue() ? await read(benchSlotPoints[incoming.location]) : null;
+        if (!canContinue() || !boardUnit || !benchUnit ||
+            boardUnit.tftUnit.displayName !== incoming.tftUnit.displayName || boardUnit.starLevel !== incoming.starLevel ||
+            benchUnit.tftUnit.displayName !== outgoing.tftUnit.displayName || benchUnit.starLevel !== outgoing.starLevel) {
+            this.captureDiagnostic(`swap-${incoming.location}-${outgoing.location}`);
+            return null;
+        }
+        return {bench: {...benchUnit, location: incoming.location}, board: {...boardUnit, location: outgoing.location}};
     }
 
     /**
@@ -2835,8 +3090,10 @@ class TftOperator {
      */
     public async moveBoardToBoard(
         fromLocation: keyof typeof fightBoardSlotPoint,
-        toLocation: keyof typeof fightBoardSlotPoint
+        toLocation: keyof typeof fightBoardSlotPoint,
+        canContinue: () => boolean = () => true,
     ): Promise<boolean> {
+        if (!canContinue()) return false;
         this.ensureInitialized();
 
         const fromPoint = fightBoardUnitPoint[fromLocation];
@@ -2849,19 +3106,21 @@ class TftOperator {
 
         logger.info(`[TftOperator] 调整站位: ${fromLocation} -> ${toLocation}`);
 
-        const drag = () => mouseController.drag(fromPoint, toPoint);
+        const drag = (retry = false) =>
+            mouseController.drag(fromPoint, retry ? this.jitterPoint(toPoint) : toPoint);
         await drag();
 
         let retried = false;
         for (let attempt = 0; attempt < 4; attempt++) {
             await sleep(attempt === 0 ? 250 : 150);
+            if (!canContinue()) return false;
             const board = await this.getBoardOccupiedSlots();
             if (!board.has(fromLocation as BoardLocation) && board.has(toLocation as BoardLocation)) {
                 return true;
             }
-            if (!retried && board.has(fromLocation as BoardLocation) && !board.has(toLocation as BoardLocation)) {
+            if (!retried && board.has(fromLocation as BoardLocation) && !board.has(toLocation as BoardLocation) && canContinue()) {
                 retried = true;
-                await drag();
+                await drag(true);
             }
         }
 
@@ -2881,8 +3140,10 @@ class TftOperator {
      */
     public async moveBoardToBench(
         boardLocation: keyof typeof fightBoardSlotPoint,
-        benchSlotIndex: number = 0
+        benchSlotIndex: number = 0,
+        canContinue: () => boolean = () => true,
     ): Promise<boolean> {
+        if (!canContinue()) return false;
         this.ensureInitialized();
 
         const fromPoint = fightBoardUnitPoint[boardLocation];
@@ -2900,19 +3161,21 @@ class TftOperator {
             `[TftOperator] 下场棋子: 棋盘 ${boardLocation} -> 备战席 SLOT_${benchSlotIndex + 1}`
         );
 
-        const drag = () => mouseController.drag(fromPoint, toPoint);
+        const drag = (retry = false) =>
+            mouseController.drag(fromPoint, retry ? this.jitterPoint(toPoint) : toPoint);
         await drag();
 
         let retried = false;
         for (let attempt = 0; attempt < 4; attempt++) {
             await sleep(attempt === 0 ? 250 : 150);
+            if (!canContinue()) return false;
             const {board, bench} = await this.readOccupancy();
             if (!board.has(boardLocation as BoardLocation) && bench.has(benchSlotKey as BenchLocation)) {
                 return true;
             }
-            if (!retried && board.has(boardLocation as BoardLocation) && !bench.has(benchSlotKey as BenchLocation)) {
+            if (!retried && board.has(boardLocation as BoardLocation) && !bench.has(benchSlotKey as BenchLocation) && canContinue()) {
                 retried = true;
-                await drag();
+                await drag(true);
             }
         }
 
@@ -2944,14 +3207,14 @@ class TftOperator {
      * 
      * TODO: 识别装备并精准选择（根据阵容需求选择最优装备）
      */
-    public async openItemForge(benchUnit: BenchUnit): Promise<void> {
+    public async openItemForge(benchUnit: BenchUnit, canContinue: () => boolean = () => true): Promise<boolean> {
         this.ensureInitialized();
 
         // 1. 校验是否为锻造器
         const unitName = benchUnit.tftUnit.displayName;
         if (!unitName.includes('锻造器')) {
             logger.error(`[TftOperator] openItemForge 传入的不是锻造器: ${unitName}`);
-            return;
+            return false;
         }
 
         // 2. 获取备战席槽位坐标
@@ -2959,7 +3222,7 @@ class TftOperator {
 
         if (!forgePoint) {
             logger.error(`[TftOperator] 无效的备战席位置: ${benchUnit.location}`);
-            return;
+            return false;
         }
 
         logger.info(`[TftOperator] 打开锻造器: ${unitName} (${benchUnit.location})`);
@@ -2967,13 +3230,43 @@ class TftOperator {
         // 3. 将锻造器拖拽到商店位置（SHOP_SLOT_3，商店中间位置）
         //    锻造器不能像普通棋子那样双击打开，需要先拖到商店再点击
         const shopPoint = this.hud.shopSlot.SHOP_SLOT_3;
-        await mouseController.drag(forgePoint, shopPoint);
+        if (!canContinue()) return false;
+        let submitted = await mouseController.drag(forgePoint, shopPoint);
+        if (!submitted) {
+            // 拖拽没有完整提交（窗口失焦/移动）时，换一个落点再试一次
+            logger.warn(`[TftOperator] 锻造器拖拽未提交，重试一次: ${benchUnit.location}`);
+            await sleep(150);
+            if (!canContinue()) return false;
+            submitted = await mouseController.drag(forgePoint, this.jitterPoint(shopPoint));
+        }
+        if (!submitted) {
+            logger.warn(`[TftOperator] 锻造器拖拽失败，跳过点击: ${unitName} (${benchUnit.location})`);
+            return false;
+        }
 
         // 4. 等待锻造器选择页面刷新
         await sleep(500);
         // 5. 选择装备，先固定选中间的装备（选择界面在屏幕中间，不再和商店卡片重合）
+        if (!canContinue()) return false;
         await mouseController.clickAt(forgePickPoint, MouseButtonType.LEFT);
         // TODO: 识别装备并精准选择（根据阵容需求选择最优装备）
+        return await this.confirmSpecialBenchSlotEmpty(benchUnit.location, canContinue);
+    }
+
+    /** 没有血条的道具必须确认空槽模板，且商店已回到常态。 */
+    private async confirmSpecialBenchSlotEmpty(location: BenchLocation, canContinue: () => boolean): Promise<boolean> {
+        const view = await this.bindCurrentGameView();
+        if (!view) return false;
+        const region = screenCapture.toAbsoluteRegion(benchSlotRegion[location]);
+        let empty = 0;
+        for (let attempt = 0; attempt < 4 && canContinue(); attempt++) {
+            await sleep(180);
+            if (!canContinue() || !await view.isCurrent()) return false;
+            empty = await this.isBuyExpIconVisible() && await this.isBenchSlotEmpty(location, region) ? empty + 1 : 0;
+            if (empty >= 2) return canContinue() && await view.isCurrent();
+        }
+        this.captureDiagnostic(`special-bench-${location}`);
+        return false;
     }
 
     /**
@@ -3017,19 +3310,23 @@ class TftOperator {
      * 将装备穿戴给棋盘上的单位
      * @param equipSlotIndex 装备栏索引 (0-9)
      * @param boardLocation 棋盘目标位置 (如 "R1_C1")
-     * @description 将指定装备槽位的装备拖拽到棋盘上的指定位置
+     * @param jitterTarget 是否为失败后的重试；重试时给目标点加一点偏移
+     * @description 将指定装备槽位的装备拖拽到棋盘上的指定位置。
+     *              返回值只表示鼠标输入是否完整提交，装备是否真的穿上由调用方通过装备栏/棋子详情确认。
+     * @returns 拖拽是否完整提交
      */
     public async equipToBoardUnit(
         equipSlotIndex: number,
-        boardLocation: BoardLocation
-    ): Promise<void> {
+        boardLocation: BoardLocation,
+        jitterTarget = false
+    ): Promise<boolean> {
         this.ensureInitialized();
 
         // 1. 获取装备槽位坐标
         // 装备索引 0-9 -> EQ_SLOT_1 ~ EQ_SLOT_10
         if (equipSlotIndex < 0 || equipSlotIndex > 9) {
             logger.error(`[TftOperator] 无效的装备槽位索引: ${equipSlotIndex} (只接受 0-9)`);
-            return;
+            return false;
         }
 
         const equipSlotKey = `EQ_SLOT_${equipSlotIndex + 1}` as keyof typeof equipmentSlot;
@@ -3038,21 +3335,22 @@ class TftOperator {
 
         if (!fromPoint) {
             logger.error(`[TftOperator] 无效的装备槽位索引: ${equipSlotIndex}`);
-            return;
+            return false;
         }
 
         // 2. 获取棋盘目标位置坐标
-        const toPoint = fightBoardUnitPoint[boardLocation];
+        const targetPoint = fightBoardUnitPoint[boardLocation];
 
-        if (!toPoint) {
+        if (!targetPoint) {
             logger.error(`[TftOperator] 无效的棋盘位置: ${boardLocation}`);
-            return;
+            return false;
         }
 
         logger.info(`[TftOperator] 穿装备: 槽位${equipSlotIndex}(${equipSlotKey}) -> ${boardLocation}`);
 
         // 3. 执行拖拽操作
-        await mouseController.drag(fromPoint, toPoint, EQUIP_DRAG_OPTIONS);
+        const toPoint = jitterTarget ? this.jitterPoint(targetPoint) : targetPoint;
+        return mouseController.drag(fromPoint, toPoint, EQUIP_DRAG_OPTIONS);
     }
 
     /**
@@ -3071,15 +3369,15 @@ class TftOperator {
             throw new Error("装备栏全部没认出来，请检查「发条鸟模式」开关和当前对局是否一致");
         }
         // equipId 为 "-1" 的是拆卸器、重铸器等道具，以及没认出来的装备，不能穿
-        const wearableIndexes = equips.flatMap((equip, index) => equip.equipId === "-1" ? [] : [index]);
-        if (wearableIndexes.length === 0) {
+        const wearable = equips.filter(equip => equip.equipId !== "-1");
+        if (wearable.length === 0) {
             throw new Error(equips.length === 0 ? "装备栏为空" : `装备栏里没有能穿的装备：${equips.map(e => e.name).join("、")}`);
         }
 
         const pick = <T>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
         const target = pick(candidates);
-        const equipIndex = pick(wearableIndexes);
-        const equip = equips[equipIndex];
+        const equip = pick(wearable);
+        const equipIndex = Number(equip.slot.slice('SLOT_'.length)) - 1;
 
         logger.info(`[TftOperator] 随机穿装备: ${equip.name}(${equip.slot}) -> ${target.location} ${target.tftUnit.displayName}`);
         await this.equipToBoardUnit(equipIndex, target.location);

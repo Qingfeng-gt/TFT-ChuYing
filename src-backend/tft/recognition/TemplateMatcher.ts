@@ -32,7 +32,7 @@ const MATCH_THRESHOLDS = {
      * 银球 0.93 以上，蓝球 0.86 以上、被血条挡住一部分的 0.66，金球只有一张样本。
      * 蓝球里的漩涡是动的：棋盘最远端的小球 0.68，靠近备战席的大球只有 0.52，所以蓝球的阈值压到 0.50
      */
-    LOOT_ORB: { normal: 0.75, blue: 0.50, gold: 0.65 } satisfies Record<LootOrbType, number>,
+    LOOT_ORB: { normal: 0.75, blue: 0.50, gold: 0.65, rainbow: 0.65 } satisfies Record<LootOrbType, number>,
     /** 按钮匹配阈值 (按钮有明显文字特征，阈值设较高) */
     BUTTON: 0.80,
     /**
@@ -452,6 +452,13 @@ export class TemplateMatcher {
                 }
             }
 
+            // 彩色 / 棱彩法球没有固定颜色模板，用“彩色圆球 + 明亮问号”做兜底检测
+            try {
+                results.push(...this.matchColoredLootOrbs(targetMat, results));
+            } catch (e) {
+                logger.warn(`[TemplateMatcher] 彩色战利品球检测失败: ${e}`);
+            }
+
             // 对结果进行非极大值抑制 (NMS)，去除重叠的检测框
             const nmsResults = this.applyNMS(results, 10); // 10 像素的距离阈值
 
@@ -460,6 +467,109 @@ export class TemplateMatcher {
         } catch (e) {
             logger.error(`[TemplateMatcher] 战利品球匹配出错: ${e}`);
             return [];
+        }
+    }
+
+    /**
+     * 检测彩色 / 棱彩法球
+     * @param targetMat 战利品区域 RGB 图像
+     * @param existing 已经通过模板匹配到的球（用于去重）
+     * @returns 彩色法球列表
+     *
+     * @description 棱彩法球没有固定的单色模板，但具有两个稳定特征：
+     * 1. 高饱和 + 高亮的彩色光晕，色相覆盖多个区间（不是单一颜色）；
+     * 2. 球心有一个明亮问号（V 很高）。
+     * 因此用 HSV 掩码 + 轮廓形状 + 色相多样性做一个保守的兜底检测，
+     * 只接受接近圆形、色相至少覆盖 4 个区间、且有大量高亮像素的候选。
+     */
+    private matchColoredLootOrbs(targetMat: cv.Mat, existing: LootOrb[]): LootOrb[] {
+        if (targetMat.type() !== cv.CV_8UC3) return [];
+
+        const results: LootOrb[] = [];
+        const hsv = new cv.Mat();
+        const mask = new cv.Mat();
+        const lower = new cv.Mat();
+        const upper = new cv.Mat();
+        let kernel: cv.Mat | null = null;
+        const contours = new cv.MatVector();
+        const hierarchy = new cv.Mat();
+
+        try {
+            cv.cvtColor(targetMat, hsv, cv.COLOR_RGB2HSV);
+            lower.create(hsv.rows, hsv.cols, hsv.type());
+            lower.setTo(new cv.Scalar(0, 140, 140, 0));
+            upper.create(hsv.rows, hsv.cols, hsv.type());
+            upper.setTo(new cv.Scalar(180, 255, 255, 0));
+            cv.inRange(hsv, lower, upper, mask);
+
+            // 合并光晕里的小缺口，并去掉细碎噪点
+            kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(5, 5));
+            cv.morphologyEx(mask, mask, cv.MORPH_CLOSE, kernel);
+            cv.morphologyEx(mask, mask, cv.MORPH_OPEN, kernel);
+
+            cv.findContours(mask, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+
+            for (let i = 0; i < contours.size(); i++) {
+                const contour = contours.get(i);
+                try {
+                    const area = cv.contourArea(contour);
+                    if (area < 250 || area > 8000) continue;
+
+                    const rect = cv.boundingRect(contour);
+                    const aspect = rect.height > 0 ? rect.width / rect.height : 0;
+                    if (aspect < 0.5 || aspect > 2) continue;
+
+                    const perimeter = cv.arcLength(contour, true);
+                    const circularity = perimeter > 0 ? 4 * Math.PI * area / (perimeter * perimeter) : 0;
+                    if (circularity < 0.35) continue;
+
+                    // 统计轮廓内的色相分布和高亮像素（球心的问号）
+                    const hueBins = new Array<number>(12).fill(0);
+                    let coloredPixels = 0;
+                    let brightPixels = 0;
+                    for (let y = rect.y; y < rect.y + rect.height; y++) {
+                        for (let x = rect.x; x < rect.x + rect.width; x++) {
+                            if (mask.data[y * mask.cols + x] === 0) continue;
+                            const offset = (y * hsv.cols + x) * 3;
+                            const hue = hsv.data[offset];
+                            const value = hsv.data[offset + 2];
+                            hueBins[Math.min(11, Math.floor(hue / 15))]++;
+                            coloredPixels++;
+                            if (value > 230) brightPixels++;
+                        }
+                    }
+
+                    if (coloredPixels < 300 || brightPixels < 200) continue;
+                    // 棱彩法球会覆盖多个色相；单一颜色的技能特效不满足 4 个色相区间
+                    const activeHueBins = hueBins.filter(count => count / coloredPixels >= 0.05).length;
+                    if (activeHueBins < 4) continue;
+
+                    const cx = rect.x + rect.width / 2;
+                    const cy = rect.y + rect.height / 2;
+                    // 和模板匹配结果 / 本次彩色结果重叠时只保留一个
+                    if (existing.some(orb => Math.hypot(orb.x - cx, orb.y - cy) < 26)) continue;
+                    if (results.some(orb => Math.hypot(orb.x - cx, orb.y - cy) < 26)) continue;
+
+                    results.push({
+                        x: Math.round(cx),
+                        y: Math.round(cy),
+                        type: 'rainbow',
+                        confidence: Math.min(0.95, 0.55 + activeHueBins * 0.06 + Math.min(0.2, brightPixels / 5000)),
+                    });
+                } finally {
+                    contour.delete();
+                }
+            }
+
+            return results;
+        } finally {
+            hsv.delete();
+            mask.delete();
+            lower.delete();
+            upper.delete();
+            kernel?.delete();
+            contours.delete();
+            hierarchy.delete();
         }
     }
 

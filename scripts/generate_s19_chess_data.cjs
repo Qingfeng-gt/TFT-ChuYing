@@ -203,8 +203,45 @@ async function main() {
         '} satisfies Record<string, TFTUnit>;',
     ].join('\n'));
 
+    // ---------------- 棋子战斗定位 ----------------
+    // 装备分配需要知道棋子是法术/物理输出还是坦克。chess.js 里的 chessRole 正好是
+    // 「魔法术师 / 物理射手 / 魔法坦克」这类定位，单独生成一个轻量映射，
+    // 避免把整份棋子数据（技能、图片 URL）带进策略层。
+    const roleLines = units
+        .filter(c => c.chessRole)
+        .map(c => `    "${esc(c.displayName)}": "${esc(c.chessRole)}",`);
+    fs.writeFileSync(path.join(ROOT, 'src-backend/TFTInfo/championRole.ts'), toCrlf([
+        '/**',
+        ' * 棋子战斗定位（S19 棱彩音乐盛典）',
+        ' * @description 由 scripts/generate_s19_chess_data.cjs 生成，请勿手改（重跑会整段替换）。',
+        ` *              来源：${DATA_BASE_URL}/chess.js（season=${chess.season} version=${chess.version}）的 chessRole 字段。`,
+        ' *              用于装备分配：法术装给法术输出，物理装给物理输出，肉装给坦克/战士。',
+        ' *              其它赛季没有对应定位时返回 null，回退到原来的前后排判断。',
+        ' */',
+        'export type ChampionCombatRole =',
+        "    | '魔法术师' | '物理术师'",
+        "    | '魔法射手' | '物理射手'",
+        "    | '魔法战士' | '物理战士'",
+        "    | '魔法坦克' | '物理坦克'",
+        "    | '魔法刺客' | '物理刺客'",
+        "    | '魔法专家' | '物理专家'",
+        "    | '混伤专家';",
+        '',
+        '/** S19 棋子名 → 战斗定位 */',
+        'export const S19_CHAMPION_ROLE: Record<string, ChampionCombatRole> = {',
+        ...roleLines,
+        '};',
+        '',
+        '/** 读取棋子战斗定位；没有数据时返回 null（非 S19 或特殊单位） */',
+        'export function getChampionCombatRole(name: string): ChampionCombatRole | null {',
+        '    return S19_CHAMPION_ROLE[name] ?? null;',
+        '}',
+        '',
+    ].join('\n')));
+
     console.log(`羁绊: 种族 ${originEnum.length}、职业 ${classEnum.length} → ${path.relative(ROOT, TRAIT_FILE)}`);
     console.log(`棋子: ${units.length} 个 → ${path.relative(ROOT, CHESS_FILE)}`);
+    console.log(`定位: ${roleLines.length} 条 → ${path.relative(ROOT, path.join(ROOT, 'src-backend/TFTInfo/championRole.ts'))}`);
 }
 
 main().catch(error => {

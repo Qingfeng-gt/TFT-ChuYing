@@ -72,10 +72,12 @@ interface AppSettings {
     recognitionEngine: RecognitionEngine,  //  识别引擎：原版 / 原生
     logMode: LogMode,    //  日志模式：简略/详细
     logAutoCleanThreshold: LogAutoCleanThreshold,  //  日志自动清理阈值
+    gameLogExportEnabled: boolean,  //  是否把每一局的日志单独导出到文件（方便调试）
     toggleHotkeyAccelerator: string,  //  挂机开关快捷键（Electron Accelerator 格式，如 "F1", "Ctrl+Shift+F1"）
     stopAfterGameHotkeyAccelerator: string,  //  "本局结束后停止"快捷键
     showOverlay: boolean,    //  对局中是否显示游戏浮窗（真人/人机信息）
     hideQueueTip: boolean,    //  开启挂机时不再提醒排队界面没有反应是正常的
+    debugGameScreenshotsEnabled: boolean,  // 自动保存对局异常截图，需开启调试页面
     showDebugPage: boolean,  //  是否显示调试页面
     debugScreenshotHotkeyEnabled: boolean,  //  是否启用 TFT 窗口截图快捷键（仅开发版生效）
     window: {
@@ -128,10 +130,12 @@ class SettingsStore {
             recognitionEngine: 'legacy',//  默认使用原版识别
             logMode: LogMode.SIMPLE,    //  默认是简略日志模式
             logAutoCleanThreshold: 500, //  默认超过 500 条时自动清理
+            gameLogExportEnabled: false, //  默认不导出每局日志文件
             toggleHotkeyAccelerator: 'F1',  //  默认快捷键是 F1
             stopAfterGameHotkeyAccelerator: 'F2',  //  默认快捷键是 F2
             showOverlay: true,              //  默认显示游戏浮窗
             hideQueueTip: false,         //  默认会提醒，用户点"不再显示"后设为 true
+            debugGameScreenshotsEnabled: false,
             showDebugPage: false,       //  默认隐藏调试页面
             debugScreenshotHotkeyEnabled: true,  //  默认启用截图快捷键（只在开发版注册）
             window: {

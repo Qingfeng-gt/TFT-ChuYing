@@ -221,6 +221,10 @@ const lineupApi = {
     getLogAutoCleanThreshold: (): Promise<number> => ipcRenderer.invoke(IpcChannel.LOG_GET_AUTO_CLEAN_THRESHOLD),
     /** 设置日志自动清理阈值 */
     setLogAutoCleanThreshold: (threshold: number): Promise<void> => ipcRenderer.invoke(IpcChannel.LOG_SET_AUTO_CLEAN_THRESHOLD, threshold),
+    /** 获取每局日志文件保存目录 */
+    getGameLogDir: (): Promise<string> => ipcRenderer.invoke(IpcChannel.LOG_GET_GAME_LOG_DIR),
+    /** 在资源管理器中打开每局日志目录 */
+    openGameLogDir: (): Promise<{ data?: string; error?: string }> => ipcRenderer.invoke(IpcChannel.LOG_OPEN_GAME_LOG_DIR),
 }
 export type LineupApi = typeof lineupApi
 contextBridge.exposeInMainWorld('lineup', lineupApi)

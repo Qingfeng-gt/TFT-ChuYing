@@ -54,6 +54,9 @@ export enum IpcChannel {
     // 日志自动清理阈值
     LOG_GET_AUTO_CLEAN_THRESHOLD = 'log-get-auto-clean-threshold',  // 获取日志自动清理阈值
     LOG_SET_AUTO_CLEAN_THRESHOLD = 'log-set-auto-clean-threshold',  // 设置日志自动清理阈值
+    // 每局日志文件
+    LOG_GET_GAME_LOG_DIR = 'log-get-game-log-dir',      // 获取每局日志目录
+    LOG_OPEN_GAME_LOG_DIR = 'log-open-game-log-dir',    // 在资源管理器中打开每局日志目录
     // 游戏进程操作
     LCU_KILL_GAME_PROCESS = 'lcu-kill-game-process',  // 强制杀掉游戏进程
     // Toast 通知（主进程 -> 渲染进程）

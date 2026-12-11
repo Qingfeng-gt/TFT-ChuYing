@@ -23,7 +23,7 @@ import { sleep } from "./HelperTools";
 const TFT_PROCESS_NAME = 'TFTTencentClient-Win64-Shipping';
 
 /** TFT 窗口标题（系统返回的标题尾部可能带空格，比较前要 trim） */
-const TFT_WINDOW_TITLE = 'TFT';
+export const TFT_WINDOW_TITLE = 'TFT';
 
 /** 挂机时游戏画面（客户区）的固定尺寸，识别坐标和模板都基于这个尺寸 */
 export const TFT_TARGET_CLIENT_SIZE = { width: 1280, height: 720 } as const;
