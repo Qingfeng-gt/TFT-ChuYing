@@ -310,6 +310,7 @@ const SettingsPage = () => {
 
     // 每局日志单独导出
     const [gameLogExportEnabled, setGameLogExportEnabled] = useState(false);
+    const [debugGameScreenshotsEnabled, setDebugGameScreenshotsEnabled] = useState(false);
     
     // 快捷键设置
     const [toggleHotkey, setToggleHotkey] = useState<string>('F1');
@@ -359,6 +360,7 @@ const SettingsPage = () => {
             // 加载每局日志导出开关
             const gameLogExport = await window.settings.get<boolean>('gameLogExportEnabled');
             setGameLogExportEnabled(gameLogExport === true);
+            setDebugGameScreenshotsEnabled(await window.settings.get<boolean>('debugGameScreenshotsEnabled') === true);
             
             // 加载快捷键设置
             const hotkey = await window.util.getToggleHotkey();
@@ -566,6 +568,13 @@ const SettingsPage = () => {
         setGameLogExportEnabled(newValue);
         await window.settings.set('gameLogExportEnabled', newValue);
         toast.success(newValue ? '已开启每局日志导出' : '已关闭每局日志导出');
+    };
+
+    const handleToggleDebugGameScreenshots = async () => {
+        const enabled = !debugGameScreenshotsEnabled;
+        await window.settings.set('debugGameScreenshotsEnabled', enabled);
+        setDebugGameScreenshotsEnabled(enabled);
+        toast.success(enabled ? '下一局起自动保存异常截图' : '已停止自动保存异常截图');
     };
 
     // 打开每局日志文件夹
@@ -1068,8 +1077,7 @@ const SettingsPage = () => {
                         <SettingText>
                             <h3>每局日志单独导出</h3>
                             <p>
-                                开启后，每一局的完整日志（包含详细级别）会单独保存为一个文件，方便调试对局问题。
-                                文件保留最近 50 个。
+                                开启后，每局的完整日志保存在独立文件夹的 match.log 中，保留最近 50 局。
                             </p>
                         </SettingText>
                     </SettingInfo>
@@ -1137,6 +1145,17 @@ const SettingsPage = () => {
                         <ToggleSlider $isOn={showDebugPage} />
                     </ToggleSwitch>
                 </SettingItem>
+                {showDebugPage && <SettingItem>
+                    <SettingInfo>
+                        <SettingText>
+                            <h3>对局异常自动截图</h3>
+                            <p>默认关闭。下一局起，在识别失败或操作未确认时截取前台游戏画面，按时间戳存到本局日志文件夹，不上传。</p>
+                        </SettingText>
+                    </SettingInfo>
+                    <ToggleSwitch onClick={handleToggleDebugGameScreenshots}>
+                        <ToggleSlider $isOn={debugGameScreenshotsEnabled} />
+                    </ToggleSwitch>
+                </SettingItem>}
             </SettingsCard>
 
             {/* 关于 */}

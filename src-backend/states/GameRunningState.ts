@@ -84,6 +84,15 @@ export class GameRunningState implements IState {
     async action(signal: AbortSignal): Promise<IState> {
         signal.throwIfAborted();
 
+        const currentMode = settingsStore.get('tftMode') as TFTMode || TFTMode.NORMAL;
+        // 开启异常截图也会建立本局档案，确保截图和诊断日志可以对照。
+        const diagnostics = settingsStore.get('showDebugPage') && settingsStore.get('debugGameScreenshotsEnabled');
+        if (settingsStore.get('gameLogExportEnabled') || diagnostics) {
+            logger.startGameLog({mode: currentMode, brain: hexService.runBrain, startedAt: new Date().toISOString(), diagnostics}, diagnostics);
+            const logPath = logger.getActiveGameLogPath();
+            if (logPath) logger.info(`[GameRunningState] 本局日志文件: ${logPath}`);
+        }
+
         logger.info("[GameRunningState] 进入游戏运行状态");
 
         // 1. 标记游戏开始
@@ -92,21 +101,7 @@ export class GameRunningState implements IState {
 
         // 1.5 检测对局中的人机玩家并发送 Toast 通知 + 打开浮窗
         await this.detectAndNotifyBots();
-
-        // 2. 获取当前游戏模式并初始化策略服务
-        const currentMode = settingsStore.get('tftMode') as TFTMode || TFTMode.NORMAL;
         logger.info(`[GameRunningState] 当前游戏模式: ${currentMode}`);
-
-        // 2.1 每局独立日志文件（设置里开启后生效）。文件里会记录所有级别日志，
-        //     方便把一整局的对局过程单独拿出来排查。
-        if (settingsStore.get('gameLogExportEnabled')) {
-            logger.startGameLog({
-                mode: currentMode,
-                brain: hexService.runBrain,
-                startedAt: new Date().toISOString(),
-            });
-            logger.info(`[GameRunningState] 本局日志文件: ${logger.getActiveGameLogPath()}`);
-        }
 
         // 2.5 根据当前模式切换英雄模板赛季（加载对应赛季的棋子名称模板）
         const seasonDir = getSeasonTemplateDirByMode(currentMode);

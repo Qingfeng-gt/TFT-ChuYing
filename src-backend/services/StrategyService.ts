@@ -38,6 +38,7 @@ import {
     clockworkTrailsFightButtonPoint,
     littleLegendDefaultPoint,
     lootRegion,
+    lootClickRegion,
     forgeCardSlot,
 } from "../TFTProtocolS18";
 // 使用统一的赛季管理接口：业务代码不再直接依赖具体赛季常量
@@ -180,7 +181,9 @@ enum SingleBuyResult {
     NOT_ENOUGH_GOLD = "NOT_ENOUGH_GOLD",
     /** 备战席已满（卖棋子也腾不出位置） */
     BENCH_FULL = "BENCH_FULL",
-    /** 其他失败原因 */
+    /** 未确认：不重复点击，也不基于旧阵面继续操作。 */
+    UNCONFIRMED = "UNCONFIRMED",
+    /** 已拒绝或没有发出点击 */
     FAILED = "FAILED",
 }
 
@@ -357,6 +360,9 @@ export class StrategyService {
     private cloudHud: Pick<CloudObservation, 'gold' | 'level' | 'xp'> | null = null;
     private lastConfirmedLevel: LevelReading | null = null;
     private goldReference: number | null = null;
+    /** 合星/不确定操作后，战斗中的棋盘坐标不能作为下一次操作的依据。 */
+    private unitPositionsDirty = false;
+    private stuckLoot: {orb: LootOrb; retryAt: number; lastSeenAt: number; freedSlot: boolean}[] = [];
     private lastConfirmedHealth: {hp: number; round: number} | null = null;
     private inputQueue = Promise.resolve();
     private gameGeneration = 0;
@@ -553,7 +559,9 @@ export class StrategyService {
     public setGameEnded(): void {
         if (this.isGameEnded) return;
         this.isGameEnded = true;
-        logger.info("[StrategyService] 游戏已标记为结束，后续阶段事件将被忽略");
+        const {hp} = gameStateManager.getPlayerStatus();
+        logger.info(`[StrategyService] 游戏已标记为结束，最后已知状态: 回合 ${this.getCurrentStageText()}，` +
+            `金币 ${gameStateManager.getKnownGold() ?? '未知'}，血量 ${hp ?? '未知'}，后续阶段事件将被忽略`);
     }
 
     public startCloudBrain(advisor: CloudRoundAdvisor, mode: TFTMode = TFTMode.NORMAL, options?: {allowSurrender?: boolean}): boolean {
@@ -1866,6 +1874,7 @@ export class StrategyService {
         stars?: number,
         equips?: {name: string}[],
         placement?: {position?: string; benchSlot?: number; shopSlot?: number; mergesOnBuy?: boolean},
+        verification?: CloudUnit['verification'],
     ): CloudUnit {
         const items = equips?.map(equip => equip.name) ?? [];
         const combatRole = getChampionCombatRole(unit.displayName);
@@ -1875,7 +1884,33 @@ export class StrategyService {
             attackRange: unit.attackRange,
             ...(stars && stars > 0 ? {stars} : {}),
             ...(items.length > 0 ? {items} : {}),
+            ...(verification ? {verification} : {}),
             ...placement,
+        };
+    }
+
+    /** 槽位身份可信度：动作确认 > 本帧识别 > 历史推断 */
+    private cloudVerification(location: BoardLocation | BenchLocation): CloudUnit['verification'] {
+        const meta = gameStateManager.getSlotMeta(location);
+        if (!meta) return undefined;
+        if (meta.stale) return 'stale';
+        return meta.source === 'action' ? 'action' : 'observed';
+    }
+
+    /** 没有元数据的旧路径默认放行；有元数据时必须确认过身份才允许移动/换人。 */
+    private isUnitSlotTrusted(location: BoardLocation | BenchLocation): boolean {
+        return !gameStateManager.getSlotMeta(location) || gameStateManager.isSlotVerified(location);
+    }
+
+    /** 本地权威状态模型的健康度快照 */
+    private cloudStateHealth(): NonNullable<CloudObservation['stateHealth']> {
+        const health = gameStateManager.getStateHealth();
+        return {
+            version: health.version,
+            board: health.board,
+            bench: health.bench,
+            conflicts: health.conflicts,
+            reliable: health.reliable,
         };
     }
 
@@ -2018,11 +2053,15 @@ export class StrategyService {
      */
     private describeOccupancy(snapshot: GameStateSnapshot): CloudOccupancy {
         const allBoard = Object.keys(fightBoardSlotPoint);
-        const boardIdentified = snapshot.boardUnits.flatMap(unit => unit ? [unit.location as string] : []);
+        // 身份是否"本帧/本回合确认"由状态模型元数据决定：
+        // 历史延续的 stale 身份仍占位，但不能算已识别。
+        const boardIdentified = snapshot.boardUnits.flatMap(unit => unit && gameStateManager.isSlotObservedIdentified(unit.location)
+            ? [unit.location as string] : []);
         // 占位集合要和已识别棋子取并集：锻造器等没有血条的特殊单位不会出现在占位扫描里
         const boardOccupiedSet = new Set<string>([
             ...(snapshot.boardOccupiedSlots ?? []),
             ...boardIdentified,
+            ...snapshot.boardUnits.flatMap(unit => unit ? [unit.location as string] : []),
         ]);
         const boardIdentifiedSet = new Set(boardIdentified);
         const boardUnidentified = [...boardOccupiedSet].filter(location => !boardIdentifiedSet.has(location));
@@ -2030,10 +2069,12 @@ export class StrategyService {
         const allBench = Object.keys(benchSlotPoints)
             .map(location => this.benchSlotNumber(location as BenchLocation))
             .sort((a, b) => a - b);
-        const benchIdentified = snapshot.benchUnits.flatMap(unit => unit ? [this.benchSlotNumber(unit.location)] : []);
+        const benchIdentified = snapshot.benchUnits.flatMap(unit => unit && gameStateManager.isSlotObservedIdentified(unit.location)
+            ? [this.benchSlotNumber(unit.location)] : []);
         const benchOccupiedSet = new Set<number>([
             ...(snapshot.benchOccupiedSlots ?? []).map(location => this.benchSlotNumber(location)),
             ...benchIdentified,
+            ...snapshot.benchUnits.flatMap(unit => unit ? [this.benchSlotNumber(unit.location)] : []),
         ]);
         const benchIdentifiedSet = new Set(benchIdentified);
         const benchUnidentified = [...benchOccupiedSet].filter(slot => !benchIdentifiedSet.has(slot));
@@ -2077,25 +2118,27 @@ export class StrategyService {
         });
     }
 
-    private async planCloudTurn(): Promise<void> {
-        const advisor = this.cloud;
-        if (!advisor || !this.canActInPlanning()) return;
-        advisor.assertTurn();
+    /** 从权威状态模型构建本回合的云端观察 */
+    private buildPlanningObservation(): CloudObservation | null {
         const snapshot = gameStateManager.getSnapshotSync();
-        if (!snapshot || !this.cloudHud) return;
+        if (!snapshot || !this.cloudHud) return null;
 
         const playerStatus = gameStateManager.getPlayerStatus();
         const risk = this.getSurvivalRisk();
         const observation: CloudObservation = {
             round: this.getCurrentStageText(), phase: 'planning', ...this.cloudHud,
+            stateVersion: gameStateManager.getStateVersion(),
+            stateHealth: this.cloudStateHealth(),
             timeLeftMs: Math.max(0, Math.round(this.planningTimeLeft())), timeLeftSource: 'estimated',
             playerHp: playerStatus.hp,
             playerRank: playerStatus.rank,
             streak: this.lastKnownStreak,
             recentResults: this.recentRoundResults,
             survivalRisk: {desperate: risk.desperate, lossesSurvivable: risk.tolerance},
-            board: snapshot.boardUnits.flatMap(unit => unit ? [this.toCloudUnit(unit.tftUnit, unit.starLevel, unit.equips, {position: unit.location})] : []),
-            bench: snapshot.benchUnits.flatMap(unit => unit ? [this.toCloudUnit(unit.tftUnit, unit.starLevel, unit.equips, {benchSlot: this.benchSlotNumber(unit.location)})] : []),
+            board: snapshot.boardUnits.flatMap(unit => unit ? [this.toCloudUnit(unit.tftUnit, unit.starLevel, unit.equips,
+                {position: unit.location}, this.cloudVerification(unit.location))] : []),
+            bench: snapshot.benchUnits.flatMap(unit => unit ? [this.toCloudUnit(unit.tftUnit, unit.starLevel, unit.equips,
+                {benchSlot: this.benchSlotNumber(unit.location)}, this.cloudVerification(unit.location))] : []),
             shop: snapshot.shopUnits.flatMap((unit, index) => unit ? [this.toCloudUnit(unit, undefined, undefined, {
                 shopSlot: index + 1, mergesOnBuy: gameStateManager.canUpgradeAfterBuy(unit.displayName),
             })] : []),
@@ -2110,15 +2153,48 @@ export class StrategyService {
             lineupState: this.describeLineupState(),
         };
         observation.actionBudget = this.buildCloudActionBudget(observation);
+        return observation;
+    }
+
+    private async planCloudTurn(): Promise<void> {
+        const advisor = this.cloud;
+        if (!advisor || !this.canActInPlanning()) return;
+        let observation = this.buildPlanningObservation();
+        if (!observation) return;
         advisor.assertTurn();
         // 详细日志（设置里的“详细”模式）里保留 AI 的思考输入，简略模式只看操作结果
         logger.debug(`[AI接管] ${observation.round} 观察: ${JSON.stringify(observation)}`);
-        const draft = await advisor.advise(observation);
+        let draft = await advisor.advise(observation);
         if (this.cloud !== advisor || !this.canActInPlanning()) return;
+
+        // 计划与状态版本绑定：云端思考期间阵面发生变化时，计划可能已经过期。
+        const boundVersion = observation.stateVersion ?? gameStateManager.getStateVersion();
+        if (gameStateManager.getStateVersion() !== boundVersion) {
+            const before = boundVersion;
+            const after = gameStateManager.getStateVersion();
+            if (this.planningTimeLeft() < 6_000) {
+                logger.warn(`[AI接管] 云端思考期间阵面已变化 (v${before} -> v${after})，时间不足，放弃本次计划`);
+                draft = null;
+            } else {
+                logger.warn(`[AI接管] 云端思考期间阵面已变化 (v${before} -> v${after})，重新生成计划`);
+                observation = this.buildPlanningObservation();
+                if (!observation) return;
+                advisor.assertTurn();
+                draft = await advisor.advise(observation);
+                if (this.cloud !== advisor || !this.canActInPlanning()) return;
+                const retryVersion = observation.stateVersion ?? gameStateManager.getStateVersion();
+                if (gameStateManager.getStateVersion() !== retryVersion) {
+                    logger.warn('[AI接管] 阵面仍在变化，本回合放弃云端计划');
+                    draft = null;
+                }
+            }
+        }
+
         advisor.assertTurn();
         const timeLeftMs = Math.max(0, Math.round(this.planningTimeLeft()));
+        const actionBudget = observation.actionBudget ?? this.buildCloudActionBudget(observation);
         const reviewed = draft ? reviewCloudPlan(draft, {...observation, timeLeftMs,
-            actionBudget: cloudBudgetAtTime(observation.actionBudget, timeLeftMs)}) : null;
+            actionBudget: cloudBudgetAtTime(actionBudget, timeLeftMs)}) : null;
         let plan = reviewed?.plan ?? null;
         if (plan?.lineupId && !this.applyCloudLineup(plan.lineupId)) {
             reviewed?.issues.push('lineupBlocked');
@@ -2327,8 +2403,10 @@ export class StrategyService {
         // 否则人口上限会算小，出现“明明还能上人却不补”的情况。
         const previousSnapshot = gameStateManager.getSnapshotSync();
         if (!canContinue()) return;
-        this.reconcileStars(benchUnits, previousSnapshot?.benchUnits);
-        this.reconcileStars(boardUnits, previousSnapshot?.boardUnits);
+        if (!this.unitPositionsDirty) {
+            this.reconcileStars(benchUnits, previousSnapshot?.benchUnits);
+            this.reconcileStars(boardUnits, previousSnapshot?.boardUnits);
+        }
         const useLevelInfo = levelInfo !== null && levelInfo.level >= previousLevel;
         const newLevel = Math.max(previousLevel, levelInfo?.level ?? previousLevel);
         if (useLevelInfo && levelInfo.totalXp > 0) this.lastConfirmedLevel = levelInfo;
@@ -2340,8 +2418,8 @@ export class StrategyService {
                 ? {current: levelInfo.currentXp, total: levelInfo.totalXp} : null,
         };
 
-        // 3. 更新到 GameStateManager
-        gameStateManager.updateSnapshot({
+        // 3. 融合到权威状态模型：整帧识别只做校正，动作确认过的状态不会被单帧噪声直接覆盖
+        gameStateManager.observe({
             benchUnits,
             boardUnits,
             benchOccupiedSlots,
@@ -2352,7 +2430,8 @@ export class StrategyService {
             currentXp: useLevelInfo ? levelInfo.currentXp : 0,
             totalXp: useLevelInfo ? levelInfo.totalXp : 0,
             gold,
-        });
+        }, {observedAt: Date.now(), confidence: 0.9, source: 'observed'});
+        this.unitPositionsDirty = false;
 
         // 4. 如果等级变化，更新目标棋子列表
         if (newLevel !== previousLevel) {
@@ -2470,29 +2549,18 @@ export class StrategyService {
     }
 
     /**
-     * 战斗阶段的“安全运营”：只碰备战席和商店，不移动棋盘上的棋子
-     * @description 清理杂鱼腾位置 → 重试暂存购买 → 购买当前商店里还值得买的棋子。
-     *              不刷新商店、不升级，避免浪费金币。
+     * 战斗阶段仅购买当前商店的有效目标；不调整棋盘、不刷新或升级。
+     * 备战席一般留待备战窗口整理；拾取受阻时另走经过复核的腾位流程。
      */
     private async prepareBenchDuringCombat(canContinue: () => boolean): Promise<void> {
+        if (this.unitPositionsDirty) return;
         try {
             if (this.cloudPlan) {
                 // 战斗仅买牌，不执行过期的卖牌/上场意图；已排好的买牌顺序和留金继续有效。
                 await this.autoBuyFromShop(this.targetChampionNames, '战斗阶段购买', this.getCloudShopGoldFloor(), false, canContinue);
                 return;
             }
-            // 1. 备战席拥挤时清掉真正的杂鱼（高羁绊 / 高费 / 云端点名的棋子会被保留）
-            const benchCount = gameStateManager.getBenchUnits().filter(Boolean).length;
-            if (benchCount > 5) {
-                await this.trySellTrashUnits(canContinue);
-            }
-
-            // 2. 上一轮因为备战席满而暂存的目标，先尝试买回来
-            await this.retryPendingPurchase(canContinue);
-            if (!canContinue() || this.pendingPurchase) return;
-
-            // 3. 购买当前商店里还没买的目标 / 已有棋子 / 云端 buyPriority。
-            //    战斗阶段不能上场，所以不买纯打工仔，避免白占备战席。
+            // 战斗不能立即上场，不补纯打工牌。
             if (this.targetChampionNames.size > 0 || this.currentLineup) {
                 await this.autoBuyFromShop(this.targetChampionNames, "战斗阶段购买", 0, false, canContinue);
             }
@@ -2504,157 +2572,126 @@ export class StrategyService {
         }
     }
 
-    /**
-     * 拾取战利品球
-     * @description 检测并拾取场上的战利品球
-     *              战利品球有四种类型：普通(银色)、蓝色、金色、彩色(棱彩)
-     *
-     * 拾取策略：
-     * 1. 检测场上所有战利品球的位置
-     * 2. 按 X 坐标从左到右排序（小小英雄默认在左下角，从左往右是最短路径）
-     * 3. 依次移动小小英雄到战利品球位置拾取
-     * 4. 每次点击后重新截图确认法球是否真的消失；还在就改点球心重试
-     * 5. 一轮结束后重新扫描，把仍然留在场上的法球再捡一遍（重拾机制）
-     *
-     * 中断策略：
-     * - 记录调用时的战斗状态（isFighting）
-     * - 每次拾取前检查状态是否变化
-     * - 状态变化时立即停止（无论是战斗→非战斗，还是非战斗→战斗）
-     *
-     * @returns 是否确认拾取了至少一个法球（用于判断是否需要重新执行装备策略）
-     */
+    /** 只接受连续有效截图中消失的法球；满席时最多腾一格并重试同一个球。 */
     private async pickUpLootOrbs(options: {fast?: boolean; maxOrbs?: number; budgetMs?: number} = {}): Promise<boolean> {
         const fast = options.fast === true;
-        const startedAt = Date.now();
-        // 备战阶段只给几秒钟预算，避免捡球把整个运营时间吃掉
-        const budgetMs = options.budgetMs ?? (fast ? 4000 : Number.POSITIVE_INFINITY);
-        const maxPasses = fast ? 1 : 2;
-        const maxOrbs = options.maxOrbs ?? (fast ? 3 : Number.POSITIVE_INFINITY);
-
-        // 记录调用时的战斗状态，用于检测状态变化
-        const initialFightingState = this.isFighting();
+        const deadline = Date.now() + (options.budgetMs ?? (fast ? 4_000 : 6_000));
+        const initialFighting = this.isFighting();
         const round = gameStageMonitor.stageText;
         const generation = this.gameGeneration;
-        const canContinue = () => generation === this.gameGeneration && !this.isGameEnded &&
-            gameStageMonitor.stageText === round && this.isFighting() === initialFightingState;
+        const snapshot = gameStateManager.getSnapshotSync();
+        const sameGame = () => generation === this.gameGeneration && !this.isGameEnded && gameStateManager.getSnapshotSync() === snapshot;
+        const samePhase = () => sameGame() && gameStageMonitor.stageText === round &&
+            (initialFighting ? this.isFighting() : this.canActInPlanning());
+        const hasTime = (ms: number) => deadline - Date.now() > ms && (initialFighting || this.planningTimeLeft() > ms + 1_400);
+        const canContinue = () => samePhase() && hasTime(0);
         if (!canContinue()) return false;
-
-        logger.debug(`[StrategyService] 开始检测战利品球... (当前战斗状态: ${initialFightingState})`);
-
-        // 1. 检测场上的战利品球
-        let lootOrbs = await tftOperator.getLootOrbs();
-
-        if (lootOrbs.length === 0 || !canContinue()) {
-            return false;
-        }
-
-        logger.info(`[StrategyService] 检测到 ${lootOrbs.length} 个战利品球`);
-
-        // 先把小小英雄归位到默认点，后面才能按“玩家位置 -> 法球”的方向延长点击
-        await tftOperator.selfResetPosition();
-        await sleep(fast ? 250 : 600);
-        let playerPosition = {...littleLegendDefaultPoint};
-
-        let pickedCount = 0;  // 记录“确认被捡起”的数量
-
-        // 最多两轮：第一轮按从左到右的顺序捡；第二轮对仍然检测得到的球重试。
-        // PVE 战斗由上层循环反复调用本方法，规划阶段的兜底调用也能在第二轮补捡。
-        outer:
-        for (let pass = 0; pass < maxPasses && lootOrbs.length > 0; pass++) {
-            if (pass > 0) {
-                logger.info(`[StrategyService] 第 ${pass + 1} 轮拾取：重新扫描场上剩余的法球...`);
+        const found = await tftOperator.readLootOrbs();
+        if (!found || !canContinue()) return false;
+        const now = Date.now();
+        // 一次漏检不能丢掉腾位记录，否则同一个卡住的法球可能反复卖棋。
+        this.stuckLoot = this.stuckLoot.filter(item => now - item.lastSeenAt < 75_000);
+        for (const item of this.stuckLoot) if (this.findNearbyLootOrb(found, item.orb)) item.lastSeenAt = now;
+        const loot = found.filter(orb => !this.stuckLoot.some(item => item.retryAt > now &&
+            this.findNearbyLootOrb([item.orb], orb))).sort((a, b) => a.x - b.x);
+        if (!loot.length) return false;
+        let occupied = snapshot ? await this.readBenchOccupancy() : null;
+        if (!canContinue()) return false;
+        let position = {...littleLegendDefaultPoint};
+        let picked = 0;
+        let needRescan = false;
+        for (const orb of loot.slice(0, options.maxOrbs ?? (fast ? 3 : 4))) {
+            if (!canContinue()) break;
+            let tracked = this.stuckLoot.find(item => this.findNearbyLootOrb([item.orb], orb));
+            if (!tracked) {
+                tracked = {orb, retryAt: 0, lastSeenAt: now, freedSlot: false};
+                this.stuckLoot.push(tracked);
             }
-
-            // 按 X 坐标从左到右排序（最短路径：小小英雄默认在左下角）
-            const sortedOrbs = [...lootOrbs].sort((a, b) => a.x - b.x).slice(0, maxOrbs);
-
-            for (const orb of sortedOrbs) {
-                if (Date.now() - startedAt > budgetMs) {
-                    logger.info(`[StrategyService] 法球拾取超过 ${budgetMs}ms 预算，停止本回合拾取`);
-                    break outer;
+            // 优先点棋盘外的延长线：点球心/棋盘内容易被棋子或地形挡住。
+            // 只有这个球之前已经失败过，才改回精确点球心。
+            const point = tracked.retryAt ? this.clampToLootRegion(orb) : this.getLootOrbExtendedPoint(orb, position, 45);
+            let outcome = await this.tryPickUpLootOrb(orb, point, Math.min(deadline, Date.now() + (fast ? 1_450 : 2_300)), canContinue);
+            position = point;
+            if (outcome === 'present' && canContinue()) {
+                occupied = snapshot ? await this.readBenchOccupancy() : null;
+                if (occupied?.size === 9) {
+                    logger.info(`[StrategyService] ${orb.type} 法球仍在 (${orb.x}, ${orb.y})，备战席实际占满，可能阻塞拾取`);
+                    if (!tracked.freedSlot && !this.unitPositionsDirty && (this.currentLineup || this.cloudPlan) &&
+                        canContinue() && hasTime(2_600)) {
+                        // 复核/卖牌先预留一次拾取时间，预算耗尽就等下个窗口。
+                        const canSell = () => samePhase() && hasTime(1_300);
+                        if (await this.sellSingleTrashUnit(this.getBenchProtections(), canSell)) {
+                            tracked.freedSlot = true;
+                            occupied = await this.readBenchOccupancy();
+                            if (occupied && occupied.size < 9 && canContinue()) {
+                                logger.info(`[StrategyService] 腾位已确认，重试同一 ${orb.type} 法球`);
+                                position = this.getLootOrbExtendedPoint(orb, position, 45);
+                                outcome = await this.tryPickUpLootOrb(orb, position, deadline, canContinue);
+                            }
+                        } else logger.info('[StrategyService] 法球暂缓：没有可安全确认并出售的备战棋');
+                    }
+                } else if (canContinue() && !fast && hasTime(1_200)) {
+                    // 有空位时只需换一次点击落点，不能因为路径问题乱卖棋子。
+                    position = this.clampToLootRegion(orb);
+                    outcome = await this.tryPickUpLootOrb(orb, position, Math.min(deadline, Date.now() + 1_800), canContinue);
                 }
-
-                // 检查战斗状态是否发生变化
-                // 无论是 战斗→非战斗 还是 非战斗→战斗，状态变了就停止拾取
-                if (!canContinue()) return pickedCount > 0;
-
-                const result = await this.tryPickUpLootOrb(orb, playerPosition, fast);
-                playerPosition = result.position;
-                if (result.picked) pickedCount++;
             }
-
-            // 一轮结束后重新识别：确认哪些球还在（也可能是战斗中新掉落的）
-            lootOrbs = await tftOperator.getLootOrbs();
-            if (lootOrbs.length > 0 && !fast) {
-                logger.info(`[StrategyService] 仍有 ${lootOrbs.length} 个法球没有被捡起，准备重试`);
+            if (outcome === 'picked') {
+                picked++;
+                this.stuckLoot = this.stuckLoot.filter(item => item !== tracked);
+                logger.info(`[StrategyService] ${orb.type} 法球已确认拾取 (${orb.x}, ${orb.y})`);
+                if (snapshot && sameGame()) {
+                    const after = samePhase() ? await this.readBenchOccupancy() : null;
+                    const expected = gameStateManager.getBenchOccupiedSlots();
+                    // 同占位也可能发生直接合星，已有对子时不能只对比格数。
+                    needRescan = !after || after.size !== expected.size || [...after].some(slot => !expected.has(slot)) ||
+                        this.canMergeFromLoot();
+                    occupied = after;
+                }
+            } else {
+                if (samePhase()) {
+                    tracked.retryAt = Date.now() + 9_000;
+                    logger.info(`[StrategyService] ${orb.type} 法球${outcome === 'present' ? '仍在' : '结果未确认'} (${orb.x}, ${orb.y})，暂缓重试`);
+                    tftOperator.captureDiagnostic(`loot-${outcome}-${orb.type}-${orb.x}-${orb.y}`);
+                }
+                // 不可用的截图和回合中断都不能证明没有拾取。
+                needRescan = outcome === 'unknown' && snapshot !== null;
             }
+            if (needRescan || this.unitPositionsDirty) break;
         }
-
-        logger.info(`[StrategyService] 战利品拾取完成，确认拾取 ${pickedCount} 个`);
+        if (sameGame() && needRescan) {
+            this.unitPositionsDirty = true;
+            if (!samePhase()) logger.debug('[StrategyService] 拾取后回合已变化，等待下一次阵面扫描');
+            else await this.refreshUnitPositionsAfterMutation('loot', samePhase);
+        }
         if (canContinue()) await tftOperator.selfResetPosition();
-
-        return pickedCount > 0;
+        return picked > 0;
     }
 
-    /**
-     * 尝试拾取一个法球，并用重新截图确认是否真的被捡起
-     * @description 第一次按“玩家 -> 法球”的延长线点击（避开棋子/地形遮挡）；
-     *              如果法球还在，第二次直接点球心重试。
-     * @returns picked: 是否确认拾取；position: 最后一次点击的位置，作为下一个法球的路径起点
-     */
-    private async tryPickUpLootOrb(
-        orb: LootOrb,
-        playerPosition: {x: number; y: number},
-        fast = false,
-    ): Promise<{picked: boolean; position: {x: number; y: number}}> {
-        const extendPoint = this.getLootOrbExtendedPoint(orb, playerPosition, 45);
-        const directPoint = this.clampToLootRegion({x: orb.x, y: orb.y});
-        // 备战阶段用短等待、只试一次，避免长时间占用鼠标和截图
-        const attempts = fast
-            ? [{point: extendPoint, waitMs: 1200, label: "延长线"}]
-            : [
-                {point: extendPoint, waitMs: 2600, label: "延长线"},
-                {point: directPoint, waitMs: 2000, label: "球心"},
-            ];
-
-        let lastPosition = playerPosition;
-        for (let i = 0; i < attempts.length; i++) {
-            const attempt = attempts[i];
-            logger.info(
-                `[StrategyService] 拾取 ${orb.type} 法球${i > 0 ? '（重试）' : ''}: ` +
-                `位置 (${orb.x}, ${orb.y}) -> ${attempt.label} (${attempt.point.x}, ${attempt.point.y})`
-            );
-
-            await mouseController.clickAt(attempt.point, MouseButtonType.RIGHT);
-            lastPosition = attempt.point;
-
-            // 等待小小英雄走过去并确认球是否消失
-            if (await this.waitForLootOrbGone(orb, attempt.waitMs)) {
-                logger.info(`[StrategyService] ${orb.type} 法球已确认拾取`);
-                return {picked: true, position: lastPosition};
-            }
-
-            logger.info(
-                `[StrategyService] ${orb.type} 法球仍在 (${orb.x}, ${orb.y})，` +
-                `${i + 1 < attempts.length ? '改为直接点球心重试' : '本轮放弃，等待下次扫描'}`
-            );
-        }
-
-        return {picked: false, position: lastPosition};
-    }
-
-    /**
-     * 轮询确认法球是否已经消失
-     * @param timeoutMs 最长等待时间；小小英雄走到法球需要一点时间，发现消失就提前返回
-     */
-    private async waitForLootOrbGone(orb: LootOrb, timeoutMs: number): Promise<boolean> {
-        const deadline = Date.now() + timeoutMs;
-        while (Date.now() < deadline) {
-            await sleep(600);
-            const remaining = await tftOperator.getLootOrbs();
-            if (!this.findNearbyLootOrb(remaining, orb)) return true;
+    private canMergeFromLoot(): boolean {
+        for (const name of gameStateManager.getOwnedChampionNames()) {
+            if (gameStateManager.canUpgradeAfterBuy(name)) return true;
         }
         return false;
+    }
+
+    private async tryPickUpLootOrb(orb: LootOrb, point: {x: number; y: number}, deadline: number,
+                                  canContinue: () => boolean): Promise<'picked' | 'present' | 'unknown'> {
+        if (!canContinue() || Date.now() >= deadline) return 'unknown';
+        logger.debug(`[StrategyService] 尝试拾取 ${orb.type} 法球: (${orb.x}, ${orb.y}) → (${point.x}, ${point.y})`);
+        await mouseController.clickAt(point, MouseButtonType.RIGHT);
+        let absent = 0;
+        let present = false;
+        while (canContinue() && Date.now() + 230 < deadline) {
+            await sleep(240);
+            if (!canContinue()) break;
+            const scanned = await tftOperator.readLootOrbs();
+            if (!canContinue()) return 'unknown';
+            present = scanned !== null && !!this.findNearbyLootOrb(scanned, orb);
+            absent = scanned !== null && !present ? absent + 1 : 0;
+            if (absent >= 2) return 'picked';
+        }
+        return present ? 'present' : 'unknown';
     }
 
     /** 在新截图的法球列表里找同一个球（按位置容差匹配，不严格比较颜色） */
@@ -2671,7 +2708,12 @@ export class StrategyService {
         return nearest;
     }
 
-    /** 从“玩家位置 -> 法球”方向延长一段，避免直接点球心时被棋子/地形挡住 */
+    /**
+     * 从“小小英雄 -> 法球”方向延长到棋盘外的空地
+     * @description 直接点球心或棋盘内的点容易被棋子/地形挡住；沿同一条延长线点到
+     *              棋盘外，小小英雄会朝该点走过去，顺路捡起法球。
+     *              落点再限制在客户区上半部分，避开备战席、商店和右侧玩家列表。
+     */
     private getLootOrbExtendedPoint(
         orb: LootOrb,
         playerPosition: {x: number; y: number},
@@ -2680,9 +2722,37 @@ export class StrategyService {
         const dx = orb.x - playerPosition.x;
         const dy = orb.y - playerPosition.y;
         const distance = Math.hypot(dx, dy);
-        const targetX = orb.x + (distance > 1 ? dx / distance : 1) * extend;
-        const targetY = orb.y + (distance > 1 ? dy / distance : 0) * extend;
-        return this.clampToLootRegion({x: targetX, y: targetY});
+        if (distance <= 1) {
+            return this.clampToLootClickRegion({x: orb.x + extend, y: orb.y});
+        }
+        const dirX = dx / distance;
+        const dirY = dy / distance;
+        // 至少延长 extend；如果还落在棋盘内，一直延到最近的棋盘边界外 32px。
+        const exitDistance = this.distanceToLootRegionEdge(orb, dirX, dirY);
+        const targetDistance = Math.max(extend, exitDistance + 32);
+        return this.clampToLootClickRegion({
+            x: orb.x + dirX * targetDistance,
+            y: orb.y + dirY * targetDistance,
+        });
+    }
+
+    /** 沿方向离开棋盘区域的最近距离；用于把点击落点放到棋盘外 */
+    private distanceToLootRegionEdge(orb: {x: number; y: number}, dirX: number, dirY: number): number {
+        const candidates: number[] = [];
+        if (dirX > 0.0001) candidates.push((lootRegion.rightBottom.x - orb.x) / dirX);
+        else if (dirX < -0.0001) candidates.push((lootRegion.leftTop.x - orb.x) / dirX);
+        if (dirY > 0.0001) candidates.push((lootRegion.rightBottom.y - orb.y) / dirY);
+        else if (dirY < -0.0001) candidates.push((lootRegion.leftTop.y - orb.y) / dirY);
+        const positive = candidates.filter(value => value > 0);
+        return positive.length > 0 ? Math.min(...positive) : 0;
+    }
+
+    /** 把点击目标限制在可点击的棋盘外区域，避免点到 HUD / 备战席 / 商店 */
+    private clampToLootClickRegion(point: {x: number; y: number}): {x: number; y: number} {
+        return {
+            x: Math.round(Math.max(lootClickRegion.leftTop.x, Math.min(lootClickRegion.rightBottom.x, point.x))),
+            y: Math.round(Math.max(lootClickRegion.leftTop.y, Math.min(lootClickRegion.rightBottom.y, point.y))),
+        };
     }
 
     /** 把点击目标限制在掉落区域内，避免点到棋盘外 */
@@ -2825,81 +2895,160 @@ export class StrategyService {
         return false;
     }
 
-    /**
-     * 尝试卖出一个无用棋子单位（用于腾位置）
-     * @param targetChampions 目标棋子集合
-     * @returns 是否成功卖出
-     */
-    private async sellSingleTrashUnit(targetChampions: ReadonlySet<string>, canContinue: () => boolean): Promise<boolean> {
-        const benchUnits = gameStateManager.getBenchUnitsWithIndex();
+    /** 腾位、清理和凑利息共享同一套评估。 */
+    private getBenchSaleCandidates(protectedNames: ReadonlySet<string>): {index: number; unit: BenchUnit}[] {
+        return gameStateManager.getBenchUnitsWithIndex()
+            .filter(({unit}) => !this.benchKeepReason(unit, protectedNames))
+            .sort((a, b) => a.unit.starLevel - b.unit.starLevel || a.unit.tftUnit.price - b.unit.tftUnit.price);
+    }
 
-        // 筛选可卖棋子：非目标棋子可卖
-        // 注意：非目标棋子即使是对子也可以卖（已不在目标阵容中，三连无意义）
-        //       只有目标棋子的对子才需要保护
-        const candidates = benchUnits.filter(({unit}) => {
-            if (this.cloud && !this.canSellBenchWithCloudGuard(unit, targetChampions)) return false;
-            const name = unit.tftUnit.displayName as ChampionKey;
-            // 不可售卖的棋子（训练假人、魔像等）排除
-            if (UNSELLABLE_BOARD_UNITS.has(name)) return false;
-            // 目标棋子不卖
-            if (targetChampions.has(name)) return false;
-            // 梭哈高费时，4/5 费棋子是转阵容的资本，不随便卖
-            if (this.cloudPlan?.highCostRoll && unit.tftUnit.price >= 4) return false;
+    private async sellSingleTrashUnit(protectedNames: ReadonlySet<string>, canContinue: () => boolean): Promise<boolean> {
+        if (!canContinue() || this.unitPositionsDirty) return false;
+        // 最多复核两格，避免在过期候选上耗完搜买或拾取窗口。
+        for (const {index, unit} of this.getBenchSaleCandidates(protectedNames).slice(0, 2)) {
+            if (!canContinue() || this.unitPositionsDirty) return false;
+            if (!await this.sellVerifiedBenchUnit(index, unit, canContinue)) continue;
+            logger.info(`[StrategyService] 腾位置卖出: ${unit.tftUnit.displayName}@${unit.location}（非上场、羁绊或升星候选）`);
             return true;
-        });
+        }
+        return false;
+    }
 
-        if (candidates.length === 0) return false;
+    private getRelevantLineupStages(): StageConfig[] {
+        if (!this.currentLineup) return [];
+        const level = gameStateManager.getLevel();
+        return [this.getStageConfigForLevel(level), this.currentLineup.finalComp,
+            ...Object.entries(this.currentLineup.stages).flatMap(([key, stage]) =>
+                stage && Number(key.slice(5)) > level ? [stage] : [])
+        ].filter((stage): stage is StageConfig => !!stage);
+    }
 
-        // 按价格从低到高排序，优先卖便宜的
-        candidates.sort((a, b) => a.unit.tftUnit.price - b.unit.tftUnit.price);
+    private starTarget(name: ChampionKey): number {
+        return this.getRelevantLineupStages().some(stage =>
+            stage.champions.some(champion => champion.name === name && champion.starTarget === 3)) ? 3 : 2;
+    }
 
-        const target = candidates[0];
-        logger.info(`[StrategyService] 腾位置卖出: ${target.unit.tftUnit.displayName}`);
+    /** 保留有用途的备战席棋子，而不是因“曾经买过/费用高”永久持有。 */
+    private benchKeepReason(unit: BenchUnit, protectedNames: ReadonlySet<string>): string | null {
+        const name = unit.tftUnit.displayName as ChampionKey;
+        if (!isNormalCloudChampion(name) || unit.equips.length > 0 || unit.starLevel < 1 || unit.starLevel >= 3) return '特殊、带装、星级未知或高星保护';
+        if (this.pendingPurchase?.champion === name) return '当前暂存购买';
+        const onBoard = gameStateManager.getBoardUnitsWithLocation().filter(other => other.tftUnit.displayName === name);
+        const target = this.starTarget(name);
+        if (onBoard.some(other => other.starLevel >= Math.max(unit.starLevel, target))) return null;
+        if (protectedNames.has(name)) return '当前阵容、核心追星或云端意图';
+        if (onBoard.some(other => other.starLevel >= 1 && other.starLevel < target)) return '场上棋子的升星材料或替补';
+        if (this.canStrengthenBoard(unit.tftUnit, unit.starLevel, this.targetChampionNames)) return '可补人口或提升场上组合';
+        return null;
+    }
 
-        const sold = this.cloud ? await this.sellVerifiedCloudBenchUnit(target.index, target.unit, canContinue)
-            : await tftOperator.sellUnit(`SLOT_${target.index + 1}`, canContinue);
-        if (!sold) {
-            logger.warn(`[StrategyService] 腾位置卖出未生效: ${target.unit.tftUnit.displayName}`);
+    /** 判定非阵容牌是否真的有过渡用途；按当前棋盘而非备战席虚拟羁绊算。 */
+    private canStrengthenBoard(unit: TFTUnit, stars: number, targets: Set<ChampionKey>): boolean {
+        const name = unit.displayName as ChampionKey;
+        const board = gameStateManager.getBoardUnitsWithLocation();
+        const onBoard = board.find(other => other.tftUnit.displayName === name);
+        if (onBoard) return stars > onBoard.starLevel && onBoard.equips.length === 0;
+        if (gameStateManager.getAvailableBoardSlots() > 0) return true;
+        return this.findBoardSwap({name, price: unit.price, starLevel: stars, source: 'bench'}, targets) !== null;
+    }
+
+    /** 每次只做可证实提升的一对一替换，保护装备、三星和特殊单位。 */
+    private findBoardSwap(candidate: BoardCandidate, targets: Set<ChampionKey>): BoardUnit | null {
+        const board = gameStateManager.getBoardUnitsWithLocation().filter(u => isNormalCloudChampion(u.tftUnit.displayName));
+        const context = this.getBoardScoringContext(this.currentLineup ? new Set(this.getTargetChampions().map(unit => unit.name)) : targets);
+        const values: BoardCandidate[] = board.map(unit => ({name: unit.tftUnit.displayName as ChampionKey,
+            price: unit.tftUnit.price, starLevel: unit.starLevel, source: 'board', boardLocation: unit.location}));
+        const existing = values.findIndex(other => other.name === candidate.name);
+        const priorities = this.cloudPlan?.fieldPriority ?? [];
+        const incomingRank = priorities.indexOf(candidate.name);
+        const base = this.scoreBoardSet(values, context);
+        let best: BoardUnit | null = null;
+        let bestGain = 0;
+        for (const [index, unit] of board.entries()) {
+            if (unit.starLevel < 1 || unit.starLevel >= 3 || unit.equips.length > 0 || (existing >= 0 && index !== existing)) continue;
+            const old = values[index];
+            if (old.name === candidate.name && candidate.starLevel <= old.starLevel) continue;
+            const outgoingRank = priorities.indexOf(old.name);
+            let gain = this.scoreBoardSet(values.map((other, i) => i === index ? candidate : other), context) - base;
+            const explicitlyPreferred = incomingRank >= 0 && (outgoingRank < 0 || incomingRank < outgoingRank);
+            // 已点名的场上棋可以被明显更强的替补替换，不能被同强度打工仔来回换下。
+            if (!explicitlyPreferred && outgoingRank >= 0 && old.name !== candidate.name) gain -= 270;
+            if (explicitlyPreferred && gain >= -150) gain = Math.max(25, gain);
+            if (gain > bestGain) {
+                best = unit;
+                bestGain = gain;
+            }
+        }
+        return best;
+    }
+
+    private async sellVerifiedBenchUnit(index: number, unit: BenchUnit, canContinue: () => boolean): Promise<boolean> {
+        const snapshot = gameStateManager.getSnapshotSync();
+        const canFinish = () => canContinue() && gameStateManager.getSnapshotSync() === snapshot &&
+            (!this.canActInPlanning() || this.planningTimeLeft() >= 1_800);
+        if (this.unitPositionsDirty || !canFinish() || (this.canActInPlanning() && this.planningTimeLeft() < 3_500) ||
+            gameStateManager.getBenchUnits()[index] !== unit) return false;
+        if (!await tftOperator.confirmUnequippedBenchUnit(unit.location, unit.tftUnit.displayName, canFinish, unit.starLevel)) {
+            tftOperator.captureDiagnostic(`sale-identity-${unit.location}`);
             return false;
         }
-        gameStateManager.setBenchSlotEmpty(target.index);
-        gameStateManager.creditGold(target.unit.tftUnit.price);
-        await sleep(100);
-
+        if (!canFinish()) return false;
+        this.unitPositionsDirty = true;
+        const sold = await tftOperator.sellUnit(unit.location, canFinish, {verifiedBenchSale: true});
+        if (!snapshot || gameStateManager.getSnapshotSync() !== snapshot) return false;
+        if (!sold || !canContinue()) {
+            gameStateManager.updateGold(null);
+            gameStateManager.markSlotsStale([unit.location], "sale-unconfirmed");
+            tftOperator.captureDiagnostic(`sale-unconfirmed-${unit.location}`);
+            logger.warn(`[StrategyService] 卖出未确认，暂停使用旧阵面: ${unit.tftUnit.displayName}@${unit.location}`);
+            return false;
+        }
+        gameStateManager.setBenchSlotEmpty(index);
+        this.unitPositionsDirty = false;
+        // 二星售价不一定等于基础费用，重读 HUD，不乐观加钱。
+        if (unit.starLevel === 1) gameStateManager.creditGold(unit.tftUnit.price);
+        else {
+            const gold = await tftOperator.getCoinCount(gameStateManager.getKnownGold());
+            if (canContinue()) gameStateManager.updateGold(gold);
+        }
         return true;
     }
 
-    private getCloudBenchProtections(): Set<string> {
-        const lineup = this.currentLineup;
-        const stages = [...Object.values(lineup?.stages ?? {}), lineup?.finalComp];
+    private async cleanBench(reserve: number, canContinue = this.canActInPlanning, maxSales = 2, proactive = false): Promise<void> {
+        if ((!this.currentLineup && !this.cloudPlan) || this.unitPositionsDirty) return;
+        const protection = this.getBenchProtections();
+        for (let i = 0; i < maxSales && canContinue(); i++) {
+            if (gameStateManager.getEmptyBenchSlotCount() >= reserve && (i > 0 || !proactive)) break;
+            if (!await this.sellSingleTrashUnit(protection, canContinue)) break;
+        }
+        if (canContinue() && gameStateManager.getEmptyBenchSlotCount() < reserve) {
+            logger.debug(`[StrategyService] 备战席保留原因: ${gameStateManager.getBenchUnitsWithIndex().map(({unit}) =>
+                `${unit.tftUnit.displayName}@${unit.location}=${this.benchKeepReason(unit, protection) ?? '待腾位/未通过复核'}`).join('、')}`);
+        }
+    }
+
+    private getBenchProtections(): Set<string> {
         return new Set([
             ...this.getTargetChampions().map(unit => unit.name),
-            ...stages.flatMap(stage => stage?.champions.filter(unit => unit.isCore || unit.starTarget === 3)
-                .map(unit => unit.name) ?? []),
+            ...this.getRelevantLineupStages().flatMap(stage => stage.champions.filter(unit => unit.isCore || unit.starTarget === 3)
+                .map(unit => unit.name)),
             ...(this.cloudPlan?.buyPriority ?? []), ...(this.cloudPlan?.fieldPriority ?? []),
             ...(this.cloudPlan?.equipFor.map(pair => pair.champion) ?? []),
         ]);
     }
 
-    private canSellBenchWithCloudGuard(unit: BenchUnit, protectedNames = this.getCloudBenchProtections()): boolean {
+    private canSellBenchWithCloudGuard(unit: BenchUnit, protectedNames = this.getBenchProtections()): boolean {
         const toUnit = (entry: BenchUnit | BoardUnit) => this.toCloudUnit(entry.tftUnit, entry.starLevel, entry.equips);
         const owned = [...gameStateManager.getBoardUnits(), ...gameStateManager.getBenchUnits()]
             .flatMap(entry => entry ? [toUnit(entry)] : []);
         return canSellCloudBenchUnit(toUnit(unit), owned, protectedNames);
     }
 
-    private async sellVerifiedCloudBenchUnit(index: number, unit: BenchUnit, canContinue: () => boolean): Promise<boolean> {
-        const canFinish = () => canContinue() && this.canActInPlanning() && this.planningTimeLeft() >= 1_800;
-        if (!canFinish() || this.planningTimeLeft() < CLOUD_SALE_START_MS || gameStateManager.getBenchUnits()[index] !== unit) return false;
-        if (!await tftOperator.confirmUnequippedBenchUnit(unit.location, unit.tftUnit.displayName, canFinish)) return false;
-        return await tftOperator.sellUnit(unit.location, canFinish);
-    }
-
     /** 按观察时的槽位 + 名称逐个确认，不按名字搜索或重试卖刚买到的棋子。 */
     private async executeCloudSellPriority(): Promise<void> {
-        const protectedNames = this.getCloudBenchProtections();
+        const protectedNames = this.getBenchProtections();
         for (const {champion, benchSlot} of this.cloudPlan?.sellPriority ?? []) {
-            if (!this.canActInPlanning() || this.planningTimeLeft() < CLOUD_SALE_START_MS) return;
+            if (!this.canActInPlanning() || this.unitPositionsDirty || this.planningTimeLeft() < CLOUD_SALE_START_MS) return;
             const index = benchSlot - 1;
             const unit = gameStateManager.getBenchUnits()[index];
             if (!unit || unit.location !== `SLOT_${benchSlot}` || unit.tftUnit.displayName !== champion ||
@@ -2907,9 +3056,12 @@ export class StrategyService {
                 logger.debug(`[AI接管] 跳过过期或受保护的卖牌意图: ${champion}@${benchSlot}`);
                 continue;
             }
-            if (!await this.sellVerifiedCloudBenchUnit(index, unit, this.canActInPlanning)) continue;
-            gameStateManager.setBenchSlotEmpty(index);
-            gameStateManager.creditGold(unit.tftUnit.price);
+            // 身份来自历史推断时，不按旧槽位卖牌；等重扫确认后再执行。
+            if (gameStateManager.getSlotMeta(unit.location) && !gameStateManager.isSlotVerified(unit.location)) {
+                logger.debug(`[AI接管] 跳过未验证的卖牌意图: ${champion}@${benchSlot}`);
+                continue;
+            }
+            if (!await this.sellVerifiedBenchUnit(index, unit, this.canActInPlanning)) continue;
             logger.info(`[AI接管] 按云端卖牌意图卖出: ${champion}@${benchSlot}`);
         }
     }
@@ -2930,79 +3082,36 @@ export class StrategyService {
         targetChampions: Set<ChampionKey>,
         allowWorkers: boolean = true,
     ): ShopSlotIndex[] {
-        // 分类：云端严格点名、目标阵容、已有棋子、打工棋子
-        const cloudPriorityIndices: {index: ShopSlotIndex; rank: number}[] = [];
-        const targetIndices: ShopSlotIndex[] = [];      // 目标阵容棋子（必买）
-        const ownedIndices: ShopSlotIndex[] = [];       // 已有棋子（必买，可升星）
-        const mergeIndices: ShopSlotIndex[] = [];
-        const workerCandidates: { index: ShopSlotIndex; price: number }[] = [];  // 打工候选
-        // AI 接管：云端指定的本回合优先购买棋子，和阵容目标一样必买
         const cloudPriority = new Map((this.cloudPlan?.buyPriority ?? []).map((name, rank) => [name, rank]));
-        const highCostRoll = this.cloudPlan?.highCostRoll === true;
-        const activeNames = new Set(this.getTargetChampions().map(unit => unit.name));
+        const activeNames = this.currentLineup ? new Set(this.getTargetChampions().map(unit => unit.name)) : targetChampions;
+        const fielded = new Set(gameStateManager.getBoardUnitsWithLocation().map(unit => unit.tftUnit.displayName));
         const abandoned = new Set(this.cloudPlan?.sellPriority?.map(target => target.champion));
-
-        for (let i = 0; i < shopUnits.length; i++) {
-            const unit = shopUnits[i];
+        const buys: {slot: ShopSlotIndex; priority: number}[] = [];
+        for (const [i, unit] of shopUnits.entries()) {
             if (!unit) continue;
-
             const name = unit.displayName as ChampionKey;
-            const slotIndex = i as ShopSlotIndex;  // 安全断言：i 的范围是 0-4
-
-            // 如果已经有 3 星了，就不买了
-            if (!isNormalCloudChampion(name) || abandoned.has(name) || this.hasThreeStarCopy(name)) {
-                continue;
-            }
-
-            const cloudRank = cloudPriority.get(name);
-            if (cloudRank !== undefined) {
-                // 云端优先级是严格顺序，不能被商店槽位顺序覆盖
-                cloudPriorityIndices.push({index: slotIndex, rank: cloudRank});
-            } else if (this.cloudPlan && gameStateManager.canUpgradeAfterBuy(name) &&
-                (activeNames.has(name) || gameStateManager.getBoardUnitsWithLocation().some(unit => unit.tftUnit.displayName === name) ||
-                    (highCostRoll && unit.price >= 4))) {
-                mergeIndices.push(slotIndex);
-            } else if (this.cloudPlan ? activeNames.has(name) : targetChampions.has(name)) {
-                // 目标阵容棋子：云端没有点名时再按本地目标购买
-                targetIndices.push(slotIndex);
-            } else if (!this.cloudPlan && ownedChampions.has(name)) {
-                // 已有棋子：必买（可升星）
-                ownedIndices.push(slotIndex);
-            } else {
-                // 非目标棋子：候选打工仔
-                workerCandidates.push({index: slotIndex, price: unit.price});
-            }
+            if (!isNormalCloudChampion(name) || abandoned.has(name) || this.hasReachedStarTarget(name)) continue;
+            const rank = cloudPriority.get(name);
+            const onBoard = fielded.has(name);
+            const active = activeNames.has(name);
+            const merge = gameStateManager.canUpgradeAfterBuy(name);
+            const improves = (allowWorkers || !!(merge && this.cloudPlan?.highCostRoll && unit.price >= 4)) &&
+                this.canStrengthenBoard(unit, merge ? 2 : 1, targetChampions);
+            const priority = rank !== undefined ? rank
+                : merge && (onBoard || active || improves) ? 10
+                : active || onBoard ? 20
+                : improves && (!ownedChampions.has(name) || merge) ? 40 - unit.price : null;
+            if (priority !== null) buys.push({slot: i as ShopSlotIndex, priority});
         }
+        buys.sort((a, b) => a.priority - b.priority || a.slot - b.slot);
+        logger.debug(`[StrategyService] 购买候选: ${buys.map(({slot}) => `${shopUnits[slot]?.displayName}@${slot + 1}`).join('、') || '无'}`);
+        return buys.map(({slot}) => slot);
+    }
 
-        // 打工棋子按费用从高到低排序（高费战斗力强）
-        workerCandidates.sort((a, b) => b.price - a.price);
-
-        // 计算可以买多少个打工仔（只有场上有空位才买）
-        // 注意：这里用 BoardSlots 来限制打工仔数量是合理的，因为打工仔最终是要上场的
-        const availableSlots = gameStateManager.getAvailableBoardSlots();
-        const workersToBuy = allowWorkers
-            ? workerCandidates
-                .slice(0, Math.max(0, availableSlots))  // 最多买到填满空位
-                .map(w => w.index)
-            : [];
-
-        cloudPriorityIndices.sort((a, b) => a.rank - b.rank || a.index - b.index);
-        // 合并结果：云端严格点名 > 确认合星 > 当前目标 > 本地已有棋子 > 打工棋子
-        const result = [
-            ...cloudPriorityIndices.map(item => item.index),
-            ...mergeIndices,
-            ...targetIndices,
-            ...ownedIndices,
-            ...workersToBuy,
-        ];
-
-        logger.debug(
-            `[StrategyService] 购买分析 - 云端点名: ${cloudPriorityIndices.length}个，目标棋子: ${targetIndices.length}个，` +
-            `立即合星: ${mergeIndices.length}个，` +
-            `已有棋子: ${ownedIndices.length}个，打工棋子: ${workersToBuy.length}个`
-        );
-
-        return result;
+    private hasReachedStarTarget(name: ChampionKey): boolean {
+        const target = this.starTarget(name);
+        return [...gameStateManager.getBoardUnits(), ...gameStateManager.getBenchUnits()]
+            .some(unit => unit?.tftUnit.displayName === name && unit.starLevel >= target);
     }
 
     /**
@@ -3014,102 +3123,98 @@ export class StrategyService {
      * - 满员：用组合里更强的备战席棋子替换场上被排除的棋子
      */
     private async optimizeBoard(targetChampions: Set<ChampionKey>, allowReplacement = true): Promise<void> {
-        if (!this.canActInPlanning() || this.planningTimeLeft() < 1800) return;
-        // ====== 步骤 0：先清理场上的同名重复棋子 ======
-        // 如果场上有同名棋子（例如两个 2★ 安妮），保留战斗力最强的，把弱的移回备战席或卖掉
-        if (allowReplacement && !this.cloudPlan) await this.removeDuplicatesFromBoard(targetChampions);
-
-        const availableSlots = gameStateManager.getAvailableBoardSlots();
-        const occupiedCount = gameStateManager.getBoardUnitCount();
-        const recognizedCount = gameStateManager.getBoardUnits().filter(Boolean).length;
-        logger.info(
-            `[StrategyService] 棋盘人口: ${occupiedCount}/${gameStateManager.getBoardCapacity()}，` +
-            `已识别身份 ${recognizedCount}，可上场 ${availableSlots}`
-        );
-
-        await this.applyBestBoardComposition(targetChampions, allowReplacement);
-    }
-
-    /**
-     * 按羁绊组合优化棋盘
-     * @description 组合评分同时考虑：阵容目标 / 核心、棋子费用与星级、以及整套组合实际激活的羁绊档位。
-     *              这样备战席里 5 个同羁绊棋子会作为一个整体被选中，而不会被拆成零散低分棋子。
-     */
-    private async applyBestBoardComposition(targetChampions: Set<ChampionKey>, allowReplacement: boolean): Promise<void> {
-        const context = this.getBoardScoringContext(targetChampions);
-        // 等级识别偶尔会读低；如果按读低的等级算人口，会把本来在场上的棋子挤下去。
-        // 这里至少保留当前已经占用的棋盘人数，宁可少补位也不要错误换下。
-        const occupied = gameStateManager.getBoardUnitCount();
-        const reserved = this.cloudPlan ? Math.max(0, occupied - gameStateManager.getBoardUnitsWithLocation()
-            .filter(unit => isNormalCloudChampion(unit.tftUnit.displayName)).length) : 0;
-        const capacity = Math.max(gameStateManager.getBoardCapacity(), occupied) - reserved;
-        const desired = this.selectBestComposition(context, capacity);
-        const desiredByName = new Map<ChampionKey, BoardCandidate>(desired.map(unit => [unit.name, unit]));
-
-        // 每次只为一个已经在备战席的替补腾位，避免备战结束时一次少上好几个人。
-        const replaceable = gameStateManager.getBoardUnitsWithLocation().filter(unit => {
-            const name = unit.tftUnit.displayName as ChampionKey;
-            const wanted = desiredByName.get(name);
-            return !UNSELLABLE_BOARD_UNITS.has(name) && (!this.cloudPlan ||
-                (isNormalCloudChampion(name) && unit.equips.length === 0 && unit.starLevel > 0 && unit.starLevel < 3)) &&
-                (!wanted || (wanted.source === 'bench' && unit.starLevel < wanted.starLevel));
-        });
-
-        for (const candidate of desired) {
-            if (!this.canActInPlanning() || this.planningTimeLeft() < 1800) return;
-            if (candidate.source !== 'bench' || !candidate.benchLocation) continue;
-
-            const benchUnit = gameStateManager.getBenchUnits()
-                .find(unit => unit !== null &&
-                    unit.location === candidate.benchLocation &&
-                    unit.tftUnit.displayName === candidate.name);
-            if (!benchUnit) continue;
-
-            const sameNameIndex = replaceable.findIndex(unit => unit.tftUnit.displayName === candidate.name);
-            const needsSpace = gameStateManager.getAvailableBoardSlots() <= 0;
-            if (needsSpace || sameNameIndex >= 0) {
-                if (!allowReplacement || (this.cloudPlan && sameNameIndex < 0 &&
-                    !this.cloudPlan.fieldPriority.includes(candidate.name))) continue;
-                // 多占人口可能来自未识别棋子/临时加人口。此时下一个人也不一定腾得出人口。
-                if (this.cloudPlan && gameStateManager.getBoardUnitCount() > gameStateManager.getBoardCapacity()) continue;
-                // 云端计划只允许可逆换人；满备战席没有安全下场位时保留原阵面。
-                if (this.cloudPlan && gameStateManager.getFirstEmptyBenchSlotIndex() < 0) continue;
-                const removeIndex = sameNameIndex >= 0 ? sameNameIndex
-                    : replaceable.findIndex(unit => !desiredByName.has(unit.tftUnit.displayName as ChampionKey));
-                if (removeIndex < 0 || this.planningTimeLeft() < 3600) continue;
-                const [outgoing] = replaceable.splice(removeIndex, 1);
-                if (!await this.removeBoardUnitForComposition(outgoing)) {
-                    if (this.canActInPlanning()) {
-                        logger.warn(`[StrategyService] 换下棋子未确认: ${outgoing.tftUnit.displayName}`);
-                    }
+        if (!this.canActInPlanning() || this.unitPositionsDirty || this.planningTimeLeft() < 1_800) return;
+        logger.info(`[StrategyService] 棋盘人口: ${gameStateManager.getBoardUnitCount()}/${gameStateManager.getBoardCapacity()}，` +
+            `可上场 ${gameStateManager.getAvailableBoardSlots()}，备战席 ${gameStateManager.getBenchOccupiedSlots().size}/9`);
+        const context = this.getBoardScoringContext(this.currentLineup ? new Set(this.getTargetChampions().map(unit => unit.name)) : targetChampions);
+        const canMove = () => this.canActInPlanning() && this.planningTimeLeft() >= 600;
+        for (let changes = 0; changes < 4 && canMove() && this.planningTimeLeft() >= 1_800; changes++) {
+            const board = gameStateManager.getBoardUnitsWithLocation();
+            const onBoard = new Set(board.map(unit => unit.tftUnit.displayName));
+            const bench = gameStateManager.getBenchUnitsWithIndex().map(({unit}) => unit)
+                .filter(unit => isNormalCloudChampion(unit.tftUnit.displayName) && unit.starLevel > 0);
+            const occupied = gameStateManager.getBoardUnitCount();
+            const reserved = occupied - board.filter(unit => isNormalCloudChampion(unit.tftUnit.displayName)).length;
+            const desired = this.selectBestComposition(context, Math.max(gameStateManager.getBoardCapacity(), occupied) - reserved);
+            const getUnit = (candidate: BoardCandidate) => bench.find(unit => unit.location === candidate.benchLocation);
+            if (gameStateManager.getAvailableBoardSlots() > 0) {
+                const fill = desired.find(candidate => candidate.source === 'bench' && !onBoard.has(candidate.name));
+                // 满员时优先组合；有空人口时不必等整套阵容，连同名替补也可临时补上。
+                const unit = (fill && getUnit(fill)) ?? bench.sort((a, b) =>
+                    Number(onBoard.has(a.tftUnit.displayName)) - Number(onBoard.has(b.tftUnit.displayName)) ||
+                    b.starLevel - a.starLevel || b.tftUnit.price - a.tftUnit.price)[0];
+                if (!unit) {
+                    logger.debug('[StrategyService] 空人口暂未补齐: 备战席没有可识别的常规棋子');
                     return;
                 }
+                const location = this.findBestPositionForUnit(unit);
+                if (!location) return;
+                if (!this.isUnitSlotTrusted(unit.location)) {
+                    logger.debug(`[StrategyService] 补人口跳过未验证棋子: ${unit.tftUnit.displayName}@${unit.location}`);
+                    await this.refreshUnitPositionsAfterMutation('field-stale', this.canActInPlanning, gameStateManager.getBenchOccupiedSlots());
+                    return;
+                }
+                this.unitPositionsDirty = true;
+                if (!await tftOperator.moveBenchToBoard(unit.location, location, canMove)) {
+                    logger.warn(`[StrategyService] 上场未确认: ${unit.tftUnit.displayName}@${unit.location} → ${location}`);
+                    await this.refreshUnitPositionsAfterMutation('field', this.canActInPlanning, gameStateManager.getBenchOccupiedSlots());
+                    return;
+                }
+                if (!this.canActInPlanning()) return;
+                gameStateManager.moveBenchToBoard(unit.location, location);
+                this.unitPositionsDirty = false;
+                logger.info(`[StrategyService] 补人口上场: ${unit.tftUnit.displayName}${unit.starLevel}★ → ${location}`);
+                continue;
             }
-
-            if (!this.canActInPlanning() || gameStateManager.getAvailableBoardSlots() === 0) return;
-
-            const targetLocation = this.findBestPositionForUnit(benchUnit);
-            if (!targetLocation) {
-                logger.warn(`[StrategyService] 找不到合适的位置放置 ${candidate.name}`);
+            if (!allowReplacement || this.planningTimeLeft() < 3_600) return;
+            const preferred = desired.flatMap(candidate => candidate.source === 'bench' ? [getUnit(candidate)] : []).filter(Boolean);
+            const candidates = [...new Set([...preferred, ...bench])];
+            let swapped = false;
+            for (const unit of candidates) {
+                if (!unit) continue;
+                const old = this.findBoardSwap({name: unit.tftUnit.displayName as ChampionKey, price: unit.tftUnit.price,
+                    starLevel: unit.starLevel, source: 'bench', benchLocation: unit.location}, targetChampions);
+                if (!old) continue;
+                if (!this.isUnitSlotTrusted(unit.location) || !this.isUnitSlotTrusted(old.location)) {
+                    logger.debug(`[StrategyService] 换人跳过未验证棋子: ${unit.tftUnit.displayName}@${unit.location} ↔ ${old.tftUnit.displayName}@${old.location}`);
+                    await this.refreshUnitPositionsAfterMutation('swap-stale', this.canActInPlanning, gameStateManager.getBenchOccupiedSlots());
+                    return;
+                }
+                const empty = gameStateManager.getFirstEmptyBenchSlotIndex();
+                this.unitPositionsDirty = true;
+                if (empty < 0) {
+                    const swap = await tftOperator.swapBenchWithBoard(unit, old, canMove);
+                    if (!swap || !this.canActInPlanning()) {
+                        logger.warn(`[StrategyService] 满席换人未确认: ${unit.tftUnit.displayName} ↔ ${old.tftUnit.displayName}`);
+                        await this.refreshUnitPositionsAfterMutation('swap', this.canActInPlanning, gameStateManager.getBenchOccupiedSlots());
+                        return;
+                    }
+                    gameStateManager.setBenchSlotUnit(gameStateManager.getBenchLocationIndex(unit.location), swap.bench);
+                    gameStateManager.setBoardSlotUnit(gameStateManager.getBoardLocationIndex(old.location), swap.board);
+                } else {
+                    if (!await tftOperator.moveBoardToBench(old.location, empty, canMove)) {
+                        await this.refreshUnitPositionsAfterMutation('unfield', this.canActInPlanning, gameStateManager.getBenchOccupiedSlots());
+                        return;
+                    }
+                    if (!this.canActInPlanning()) return;
+                    gameStateManager.moveBoardToBench(old.location, empty);
+                    if (!await tftOperator.moveBenchToBoard(unit.location, old.location, canMove)) {
+                        // 下场已确认、上场未确认，重扫后只补位置，不用旧坐标再试。
+                        await this.refreshUnitPositionsAfterMutation('replace', this.canActInPlanning, gameStateManager.getBenchOccupiedSlots());
+                        return;
+                    }
+                    if (!this.canActInPlanning()) return;
+                    gameStateManager.moveBenchToBoard(unit.location, old.location);
+                }
+                this.unitPositionsDirty = false;
+                logger.info(`[StrategyService] 换人确认: ${unit.tftUnit.displayName}${unit.starLevel}★ 上场 → ${old.location}，${old.tftUnit.displayName} 回备战席`);
+                swapped = true;
                 break;
             }
-
-            const placed = await tftOperator.moveBenchToBoard(benchUnit.location, targetLocation, this.canActInPlanning);
-            if (!placed) {
-                logger.warn(`[StrategyService] 上场未生效，停止本回合继续摆放: ${candidate.name}`);
-                break;
+            if (!swapped) {
+                if (bench.length) logger.debug('[StrategyService] 备战待命: 当前满人口，没有可安全提升的换人组合');
+                return;
             }
-            gameStateManager.moveBenchToBoard(benchUnit.location, targetLocation);
-            logger.info(
-                `[StrategyService] 羁绊组合上场: ${candidate.name}(${candidate.starLevel}星) -> ${targetLocation}`
-            );
-            await sleep(200);
-        }
-
-        // 3) 仍然有空位、且备战席有空位时，从商店买能凑羁绊的棋子补位
-        const remainingSlots = gameStateManager.getAvailableBoardSlots();
-        if (!this.cloudPlan && this.canActInPlanning() && remainingSlots > 0 && gameStateManager.getEmptyBenchSlotCount() > 0) {
-            await this.tryBuySynergyUnitsFromShop(targetChampions, remainingSlots);
         }
     }
 
@@ -3205,9 +3310,17 @@ export class StrategyService {
     private scoreBoardSet(units: BoardCandidate[], context: BoardScoringContext): number {
         let score = 0;
         const traitCounts = new Map<string, number>();
+        const counted = new Set<ChampionKey>();
 
         for (const unit of units) {
-            score += this.getUnitBaseScore(unit.name, unit.price, unit.starLevel, context);
+            const value = this.getUnitBaseScore(unit.name, unit.price, unit.starLevel, context);
+            // 临时同名补位不能激活第二份羁绊，也不应再次获得阵容核心加分。
+            if (counted.has(unit.name)) {
+                score += unit.price * 100 + Math.max(0, unit.starLevel - 1) * 160;
+                continue;
+            }
+            counted.add(unit.name);
+            score += value;
             for (const trait of this.getChampionTraits(unit.name)) {
                 traitCounts.set(trait, (traitCounts.get(trait) || 0) + 1);
             }
@@ -3267,51 +3380,8 @@ export class StrategyService {
         }
 
         score += price * 100;
-        score += starLevel * 10;
+        score += Math.max(0, starLevel - 1) * 160;
         return score;
-    }
-
-    /**
-     * 把一个棋子从棋盘换下
-     * @returns 是否成功（失败时调用方停止继续优化，避免状态错乱）
-     */
-    private async removeBoardUnitForComposition(unit: BoardUnit): Promise<boolean> {
-        const name = unit.tftUnit.displayName;
-        const hasEquips = unit.equips.length > 0;
-        const emptyBenchSlot = gameStateManager.getFirstEmptyBenchSlotIndex();
-        if (this.cloudPlan && (hasEquips || unit.starLevel <= 0 || unit.starLevel >= 3 || emptyBenchSlot < 0)) return false;
-
-        if (hasEquips) {
-            // 带装备的棋子卖掉，让装备回到装备栏（备战席没空间时也走这条路）
-            logger.info(
-                `[StrategyService] 换下(卖出回收装备): ${name} ` +
-                `[装备: ${unit.equips.map(equip => equip.name).join(', ')}]`
-            );
-            const sold = await tftOperator.sellUnit(unit.location, this.canActInPlanning);
-            if (!sold) return false;
-            await sleep(500);
-            await this.updateEquipStateFromScreen();
-            gameStateManager.clearBoardLocation(unit.location);
-            gameStateManager.creditGold(unit.tftUnit.price);
-            return true;
-        }
-
-        if (emptyBenchSlot !== -1) {
-            logger.info(`[StrategyService] 换下(保留到备战席): ${name} -> SLOT_${emptyBenchSlot + 1}`);
-            const moved = await tftOperator.moveBoardToBench(unit.location, emptyBenchSlot, this.canActInPlanning);
-            if (!moved) return false;
-            gameStateManager.moveBoardToBench(unit.location, emptyBenchSlot);
-            await sleep(100);
-            return true;
-        }
-
-        logger.info(`[StrategyService] 换下(卖出): ${name}`);
-        const sold = await tftOperator.sellUnit(unit.location, this.canActInPlanning);
-        if (!sold) return false;
-        gameStateManager.clearBoardLocation(unit.location);
-        gameStateManager.creditGold(unit.tftUnit.price);
-        await sleep(100);
-        return true;
     }
 
     /**
@@ -3698,182 +3768,6 @@ export class StrategyService {
     }
 
     /**
-     * 该棋子所属羁绊里，按当前已有棋子能达到的最高档位下标
-     * @returns 已达到的最高档位（0 起）；一个档位都没达到返回 -1
-     */
-    private getOwnedSynergyTierIndex(championName: ChampionKey): number {
-        const traits = this.getChampionTraits(championName);
-        if (traits.length === 0) return -1;
-
-        const owned = gameStateManager.getOwnedChampionNames();
-        const traitCounts = this.getOwnedTraitCounts();
-        const selfBonus = owned.has(championName) ? 0 : 1;
-        const traitDataMap = this.getTraitDataForMode();
-
-        let maxTier = -1;
-        for (const trait of traits) {
-            const levels = traitDataMap[trait]?.levels ?? [];
-            const count = (traitCounts.get(trait) || 0) + selfBonus;
-            let tierIndex = -1;
-            for (let i = 0; i < levels.length; i++) {
-                if (count >= levels[i]) tierIndex = i;
-            }
-            if (tierIndex > maxTier) maxTier = tierIndex;
-        }
-        return maxTier;
-    }
-
-    /**
-     * 当前阵容（目标棋子 + 成型阵容）需要的羁绊集合
-     * @description 用来判断一个非目标棋子的羁绊是否和当前阵容有关。
-     *              与阵容毫无关系的棋子不再因为"自己带的杂羁绊"被永久保留。
-     */
-    private getLineupTraitNames(): Set<string> {
-        const traits = new Set<string>();
-        const configs = [
-            ...this.getTargetChampions(),
-            ...(this.currentLineup?.finalComp?.champions ?? []),
-        ];
-        for (const config of configs) {
-            for (const trait of this.getChampionTraits(config.name)) traits.add(trait);
-        }
-        return traits;
-    }
-
-    /** 当前棋盘 + 备战席里同名棋子的数量（用于判断对子/三连） */
-    private countOwnedUnitsByName(championName: string): number {
-        const benchCount = gameStateManager.getBenchUnits()
-            .filter(unit => unit?.tftUnit.displayName === championName).length;
-        const boardCount = gameStateManager.getBoardUnits()
-            .filter(unit => unit?.tftUnit.displayName === championName).length;
-        return benchCount + boardCount;
-    }
-
-    /**
-     * 卖棋保护：非目标棋子是否因为羁绊/高费/云端点名而值得保留
-     * @description 旧逻辑会把所有不在当前阵容里的备战席棋子当“杂鱼”卖掉，
-     *              变阵后正好把另一套的高羁绊棋子卖掉，然后又只能上场低费打工仔。
-     *              这里保留：和当前阵容共用羁绊的对子/已成型羁绊棋子、
-     *              云端点名（fieldPriority / buyPriority）的棋子，以及转九五时的高费棋子。
-     *
-     *              注意：不再无条件保留所有 4/5 费。不搭阵容的高费棋子会一直占着
-     *              备战席，导致真正需要的牌买不进来。
-     */
-    private shouldKeepUnitForSynergy(championName: ChampionKey, price: number): boolean {
-        if (this.cloudPlan?.fieldPriority.includes(championName)) return true;
-        if (this.cloudPlan?.buyPriority.includes(championName)) return true;
-        if (this.cloudPlan?.equipFor.some(pair => pair.champion === championName)) return true;
-
-        // 转九五时 4/5 费是资本；普通阵容里不搭羁绊的高费该卖就卖
-        if (price >= 4 && this.cloudPlan?.highCostRoll) return true;
-
-        const lineupTraits = this.getLineupTraitNames();
-        // 阵容还没锁定/没有配置时不做清理判断，避免开局把棋子卖光
-        if (lineupTraits.size === 0) return true;
-
-        const unitTraits = this.getChampionTraits(championName);
-        if (unitTraits.length === 0) return false;
-        if (!unitTraits.some(trait => lineupTraits.has(trait))) {
-            logger.debug(
-                `[StrategyService] 不保留与阵容无关的棋子: ${championName} ` +
-                `(羁绊: ${unitTraits.join('/') || '无'})`
-            );
-            return false;
-        }
-
-        // 对子/三连：可能升星，先留着
-        if (this.countOwnedUnitsByName(championName) >= 2) return true;
-
-        const tierIndex = this.getOwnedSynergyTierIndex(championName);
-        if (tierIndex >= 1) return true;
-        return tierIndex >= 0 && price >= 3;
-    }
-
-    /**
-     * 清理场上的同名重复棋子
-     * @param targetChampions 目标棋子集合
-     * @description 遍历场上棋子，如果有同名的，保留战斗力最强的，
-     *              其余的移回备战席或卖掉。
-     *
-     * 例如：场上有两个 2★ 安妮，保留分数高的那个，另一个移回备战席
-     */
-    private async removeDuplicatesFromBoard(targetChampions: Set<ChampionKey>): Promise<void> {
-        const boardUnits = gameStateManager.getBoardUnitsWithLocation();
-        if (boardUnits.length <= 1) return;
-
-        // 按棋子名称分组
-        const nameGroups = new Map<string, typeof boardUnits>();
-        for (const unit of boardUnits) {
-            const name = unit.tftUnit.displayName;
-            if (!nameGroups.has(name)) {
-                nameGroups.set(name, []);
-            }
-            nameGroups.get(name)!.push(unit);
-        }
-
-        // 找出有重复的组
-        for (const [name, units] of nameGroups) {
-            if (units.length <= 1) continue;
-
-            // 不可售卖的棋子（训练假人、魔像等）跳过去重，卖不掉也移不掉
-            if (UNSELLABLE_BOARD_UNITS.has(name)) continue;
-
-            logger.info(`[StrategyService] 发现场上重复棋子: ${name} x${units.length}，开始清理...`);
-
-            // 按分数排序，保留最强的
-            const sorted = [...units].sort((a, b) => {
-                const aScore = this.calculateUnitScore(a.tftUnit, a.starLevel, targetChampions);
-                const bScore = this.calculateUnitScore(b.tftUnit, b.starLevel, targetChampions);
-                return bScore - aScore;
-            });
-
-            // 从第二个开始，都是需要移除的
-            for (let i = 1; i < sorted.length; i++) {
-                const duplicate = sorted[i];
-                const hasEquips = duplicate.equips && duplicate.equips.length > 0;
-                const emptyBenchSlot = gameStateManager.getFirstEmptyBenchSlotIndex();
-
-                if (hasEquips) {
-                    // 带装备的卖掉，回收装备
-                    logger.info(
-                        `[StrategyService] 去重(卖出回收装备): ${name} (${duplicate.location}) ` +
-                        `[装备: ${duplicate.equips!.map(e => e.name).join(', ')}]`
-                    );
-                    const sold = await tftOperator.sellUnit(duplicate.location, this.canActInPlanning);
-                    if (!sold) {
-                        logger.warn(`[StrategyService] 去重中止：${name} 没有确认卖出`);
-                        continue;
-                    }
-                    await sleep(500);
-                    await this.updateEquipStateFromScreen();
-                    gameStateManager.clearBoardLocation(duplicate.location);
-                } else if (emptyBenchSlot !== -1) {
-                    // 无装备且备战席有空位，移回备战席
-                    logger.info(`[StrategyService] 去重(移回备战席): ${name} (${duplicate.location})`);
-                    const moved = await tftOperator.moveBoardToBench(duplicate.location, emptyBenchSlot, this.canActInPlanning);
-                    if (!moved) {
-                        logger.warn(`[StrategyService] 去重中止：${name} 没有确认移回备战席`);
-                        continue;
-                    }
-                    gameStateManager.moveBoardToBench(duplicate.location, emptyBenchSlot);
-                    await sleep(100);
-                } else {
-                    // 无装备但备战席满了，只能卖掉
-                    logger.info(`[StrategyService] 去重(卖出): ${name} (${duplicate.location})`);
-                    const sold = await tftOperator.sellUnit(duplicate.location, this.canActInPlanning);
-                    if (!sold) {
-                        logger.warn(`[StrategyService] 去重中止：${name} 没有确认卖出`);
-                        continue;
-                    }
-                    gameStateManager.clearBoardLocation(duplicate.location);
-                    gameStateManager.creditGold(duplicate.tftUnit.price);
-                    await sleep(100);
-                }
-            }
-        }
-    }
-
-    /**
      * 尝试从商店购买能凑羁绊的棋子来填补场上空位
      * @param targetChampions 目标棋子集合
      * @param slotsToFill 需要填补的空位数量
@@ -4120,8 +4014,12 @@ export class StrategyService {
         logger.debug("[StrategyService] 执行通用运营策略");
 
         if (!this.canActInPlanning()) return;
-        const urgent = this.getSurvivalRisk().desperate;
+        const risk = this.getSurvivalRisk();
+        const urgent = risk.desperate;
         const limitedTime = urgent || !!this.cloud;
+        const startingGold = gameStateManager.getKnownGold();
+        const round = this.getCurrentStageText();
+        if (urgent) logger.info(`[StrategyService] ${round} 紧急运营: ${risk.reason}，优先补位/升级/搜买，不留利息`);
 
         // 小小英雄归位（避免挡住商店）
         // 注意：通用策略过程中会发生很多鼠标操作（买牌/上场/卖棋/拖装备等），
@@ -4145,8 +4043,8 @@ export class StrategyService {
             // 0. 备战阶段先捡法球：法球会掉落装备/金币，先捡起来才能在本回合分配装备。
             //    战斗阶段已经捡过一轮，这里主要补捡战斗结束后才浮上来的法球。
             try {
-                const pickedAtStart = this.canActInPlanning() && (!limitedTime || this.planningTimeLeft() > 18_000) &&
-                    await this.pickUpLootOrbs({fast: true, maxOrbs: 3, budgetMs: 4000});
+                const pickedAtStart = !urgent && this.canActInPlanning() && (!limitedTime || this.planningTimeLeft() > 18_000) &&
+                    await this.pickUpLootOrbs({fast: true, maxOrbs: 2, budgetMs: 5000});
                 if (pickedAtStart) {
                     logger.info("[StrategyService] 备战阶段捡到法球，刷新装备和金币后继续运营");
                     await this.updateEquipStateFromScreen();
@@ -4158,12 +4056,13 @@ export class StrategyService {
             }
 
             // 1. 处理"右键弹浮窗"特殊单位（锻造器选装备 + 时空核心卖经验，腾出备战席空间）
-            if (!this.canActInPlanning()) return;
-            if (!limitedTime || this.planningTimeLeft() > 12_000) await this.handleItemForges();
+            if (!this.canActInPlanning() || this.unitPositionsDirty) return;
+            if (!urgent && (!limitedTime || this.planningTimeLeft() > 12_000)) await this.handleItemForges();
+            if (!this.canActInPlanning() || this.unitPositionsDirty) return;
 
             // 1.5 幸运装备宝箱：拖给核心开推荐装备武器库。
             //     放在运营前段，避免拖到备战末尾被战斗开始打断（武器库是模态界面）。
-            if (this.canActInPlanning() && (!limitedTime || this.planningTimeLeft() > 15_000)) {
+            if (!urgent && this.canActInPlanning() && (!limitedTime || this.planningTimeLeft() > 15_000)) {
                 const bag = gameStateManager.getEquipments();
                 if (bag.some(item => this.isLuckyItemChest(item.name))) {
                     await this.tryUseLuckyItemChest(bag);
@@ -4186,25 +4085,24 @@ export class StrategyService {
             // 升人口优先的回合先买经验，避免先买低优先级棋子耗尽升级预算。
             if (levelFirst) await this.executeLevelUpStrategy();
             const buyFloor = this.getCloudShopGoldFloor();
-            const allowReplacement = !urgent || Boolean(this.cloudPlan?.fieldPriority.length);
-            if (this.cloudPlan && gameStateManager.getAvailableBoardSlots() > 0 &&
-                (levelFirst || gameStateManager.getEmptyBenchSlotCount() === 0 || this.planningTimeLeft() < 6_000)) {
-                // 升级后先补新空位；满席或临近开战时也先用已有棋子上阵，不让买牌盖过补位。
-                await this.optimizeBoard(this.targetChampionNames, false);
-            }
-            await this.executeCloudSellPriority();
-            await this.autoBuyFromShop(this.targetChampionNames, '购买决策', buyFloor, cloudPlan?.primaryAction !== 'economy');
-            await this.optimizeBoard(this.targetChampionNames, allowReplacement);
+            if (gameStateManager.getAvailableBoardSlots() > 0) await this.optimizeBoard(this.targetChampionNames, false);
+            // 云端没安排卖牌也保留操作所需空格；紧急回合只为实际需要腾一格。
+            await this.cleanBench(urgent ? 1 : 2, this.canActInPlanning, urgent ? 1 : 2);
+            if (!urgent) await this.executeCloudSellPriority();
+            await this.autoBuyFromShop(this.targetChampionNames, '购买决策', buyFloor, urgent || cloudPlan?.primaryAction !== 'economy');
+            if (!this.canActInPlanning() || this.unitPositionsDirty) return;
+            await this.optimizeBoard(this.targetChampionNames, !urgent || this.planningTimeLeft() >= 9_500);
             if (this.cloudPlan && this.pendingPurchase && gameStateManager.getEmptyBenchSlotCount() > 0) {
                 // 重新遍历顺序；旧的暂存牌不应抢走刚腾出的格子。
                 await this.autoBuyFromShop(this.targetChampionNames, '腾位后购买', buyFloor, cloudPlan?.primaryAction !== 'economy');
                 if (gameStateManager.getAvailableBoardSlots() > 0) await this.optimizeBoard(this.targetChampionNames, false);
             } else if (!this.cloudPlan) await this.retryPendingPurchase();
 
+            if (!this.canActInPlanning() || this.unitPositionsDirty) return;
             if (!cloudPlan) {
                 if (urgent) this.lossStreakRoll = null;
                 else if (!this.cloud || this.planningTimeLeft() >= CLOUD_ROLL_START_MS) await this.planLossStreakRoll();
-                if (!this.cloud || this.planningTimeLeft() >= CLOUD_ROLL_START_MS) await this.executeLevelUpStrategy();
+                if (this.planningTimeLeft() >= CLOUD_ROLL_START_MS) await this.executeLevelUpStrategy();
             }
 
             // 升级会立刻增加人口上限：重新评估目标棋子，并把备战席的棋子补上新空位。
@@ -4217,29 +4115,20 @@ export class StrategyService {
                     `重新评估阵容并补位（人口上限 ${gameStateManager.getBoardCapacity()}，` +
                     `可上场 ${gameStateManager.getAvailableBoardSlots()}）`
                 );
-                await this.optimizeBoard(this.targetChampionNames, allowReplacement);
+                await this.optimizeBoard(this.targetChampionNames, !urgent);
                 if (!this.cloudPlan) await this.retryPendingPurchase();
             }
 
-            // 5. D 牌前清理：为了防止 D 牌时爆仓，先清理掉无用的杂鱼
-            //    (腾出空间比凑利息更重要，否则 D 到了好牌买不下来)
-            if (!this.cloudPlan && (!this.cloud || this.planningTimeLeft() >= CLOUD_SALE_START_MS)) {
-                await this.trySellTrashUnits(this.canActInPlanning, urgent);
-                await this.retryPendingPurchase();
-            }
-
-            // 时间宽裕时先穿一件；临近开战时由搜牌循环给穿装留出预算。
-            if (urgent && this.canActInPlanning() && this.actionableEquipCount() > 0 &&
-                this.planningTimeLeft() > 12_000) {
-                await this.updateEquipStateFromScreen();
-                await this.executeEquipStrategy(1, false);
-            }
+            // 低血优先把可验证的操作窗口给搜买，不能被锻造器弹层、装备重扫或云端“不搜”耗掉。
             await this.executeRollingLoop(this.targetChampionNames);
-            if (!this.canActInPlanning()) return;
+            if (!this.canActInPlanning() || this.unitPositionsDirty) return;
             if (urgent && gameStateManager.getAvailableBoardSlots() > 0) await this.optimizeBoard(this.targetChampionNames, false);
+            if (urgent && this.planningTimeLeft() > 5_500) await this.handleItemForges();
+            if (!this.canActInPlanning() || this.unitPositionsDirty) return;
+            if (!urgent && this.planningTimeLeft() >= 5_500) await this.cleanBench(2, this.canActInPlanning, 2, true);
 
             // 7. 卖多余棋子 (凑利息/再次清理)
-            if (!urgent && !this.cloudPlan && (!this.cloud || this.planningTimeLeft() >= CLOUD_SALE_START_MS)) await this.sellExcessUnits();
+            if (!urgent && !this.cloudPlan && (!this.cloud || this.planningTimeLeft() >= CLOUD_SALE_START_MS)) await this.sellForInterest();
 
             // 余量不足时沿用已扫的装备栏，穿装优先于再次归位或微调站位。
             if (!limitedTime || this.planningTimeLeft() > 4_000) await this.updateEquipStateFromScreen();
@@ -4262,11 +4151,14 @@ export class StrategyService {
             }
             if (limitedTime && this.planningTimeLeft() > 5_000) await this.adjustPositions();
         } finally {
+            logger.info(`[StrategyService] ${round} 运营收尾: 金币 ${startingGold ?? '未知'} → ` +
+                `${gameStateManager.getKnownGold() ?? '未知'}，剩余备战约 ${Math.max(0, this.planningTimeLeft())}ms，` +
+                `阵面${this.unitPositionsDirty ? '待重扫' : '已同步'}`);
             // 兜底：通用策略结束后，再拾取一次法球，避免浪费剩余时间
             // 如果捡到了法球，可能获得了新装备，需要重新执行装备策略
             try {
                 const pickedOrbs = this.canActInPlanning() && (!limitedTime || this.planningTimeLeft() > 7_000) &&
-                    await this.pickUpLootOrbs({fast: true, maxOrbs: 3, budgetMs: 3500});
+                    await this.pickUpLootOrbs({fast: true, maxOrbs: 2, budgetMs: 5000});
 
                 // 如果捡到了法球，重新执行装备策略（法球可能掉落装备）
                 // executeEquipStrategy 内部会自动判断是否满足执行条件
@@ -4312,70 +4204,31 @@ export class StrategyService {
      *              - 时空核心：无脑卖出（拿经验比留着占位置更划算）
      */
     private async handleItemForges(): Promise<void> {
-        // 查找备战席中的所有锻造器
+        if (!this.canActInPlanning() || this.unitPositionsDirty) return;
+        const snapshot = gameStateManager.getSnapshotSync();
+        const canContinue = () => this.canActInPlanning() && gameStateManager.getSnapshotSync() === snapshot && this.planningTimeLeft() > 1_800;
         const forges = gameStateManager.findItemForges();
-        // 查找备战席中的所有"未来战士核心"（备战席内显示名为"时空核心"）
-        // 它和锻造器一样属于"右键弹浮窗"的特殊单位，统一在这里处理
-        const timebreakerCores = gameStateManager.findTimebreakerCores();
-
-        if (forges.length === 0 && timebreakerCores.length === 0) {
-            // logger.debug("[StrategyService] 备战席没有锻造器或时空核心");
-            return;
-        }
-
-        // === Part 1: 处理锻造器（开 forge 选装备） ===
-        if (forges.length > 0) {
-            logger.info(`[StrategyService] 发现 ${forges.length} 个锻造器: ${forges.map(f => f.tftUnit.displayName).join(', ')}`);
-
-            // 依次处理每个锻造器
-            for (const forge of forges) {
-                if (!this.canActInPlanning()) return;
-                logger.info(`[StrategyService] 处理锻造器: ${forge.tftUnit.displayName} (${forge.location})`);
-
-                // 打开锻造器并选择装备
-                await tftOperator.openItemForge(forge);
-
-                // 等待一下，确保选择完成
-                await sleep(200);
+        const cores = gameStateManager.findTimebreakerCores();
+        let confirmedForges = 0;
+        for (const unit of [...forges, ...cores]) {
+            if (!canContinue() || this.planningTimeLeft() < 4_500) break;
+            const forge = forges.includes(unit);
+            this.unitPositionsDirty = true;
+            const confirmed = forge ? await tftOperator.openItemForge(unit, canContinue)
+                : await tftOperator.sellUnit(unit.location, canContinue, {specialBenchUnit: true});
+            if (!canContinue()) return;
+            if (!confirmed) {
+                logger.warn(`[StrategyService] 特殊棋未确认消耗: ${unit.tftUnit.displayName}@${unit.location}，保留占位`);
+                gameStateManager.markSlotsStale([unit.location], "special-bench-unconfirmed");
+                await this.refreshUnitPositionsAfterMutation('special-bench', canContinue, gameStateManager.getBenchOccupiedSlots());
+                return;
             }
-
-            // 处理完锻造器后，刷新装备栏状态（因为获得了新装备）
-            await this.updateEquipStateFromScreen();
-
-            logger.info(`[StrategyService] 锻造器处理完成，已获得 ${forges.length} 件装备`);
+            gameStateManager.setBenchSlotEmpty(gameStateManager.getBenchLocationIndex(unit.location));
+            this.unitPositionsDirty = false;
+            if (forge) confirmedForges++;
+            logger.info(`[StrategyService] 特殊棋确认消耗，释放 ${unit.location}: ${unit.tftUnit.displayName}`);
         }
-
-        // === Part 2: 处理时空核心（直接卖出换 2 经验） ===
-        // 注意：时空核心的"出售返还"机制和普通棋子不一样：
-        //   - 普通棋子：卖出 → 返还 = 棋子价格的金币
-        //   - 时空核心：卖出 → 返还 = 2 经验值（金币不变）
-        // 所以这里只更新备战席状态，不调用 updateGold
-        if (timebreakerCores.length > 0) {
-            logger.info(`[StrategyService] 发现 ${timebreakerCores.length} 个时空核心，准备卖出换经验`);
-
-            for (const core of timebreakerCores) {
-                if (!this.canActInPlanning()) return;
-                logger.info(`[StrategyService] 卖出时空核心: ${core.location} (出售返还经验值)`);
-
-                // 1) 真正执行卖出（拖到商店中间位置）
-                if (!await tftOperator.sellUnit(core.location, this.canActInPlanning)) continue;
-
-                // 2) 同步更新本地状态：清空备战席对应槽位
-                //    location 形如 "SLOT_1" ~ "SLOT_9"，要解析出索引（0-based）
-                //    例：SLOT_3 → "3" → 3 → -1 → index = 2
-                const slotIndex = parseInt(core.location.slice(-1)) - 1;
-                gameStateManager.setBenchSlotEmpty(slotIndex);
-
-                // 3) ⚠️ 不调用 updateGold：时空核心出售不返还金币而是经验值
-                //    经验值会在下一次 updateLevelStateFromScreen() 时从屏幕重新读取，
-                //    无需在这里手动同步（避免出现"经验涨了等级表却没刷新"的脏数据）
-
-                // 4) 给游戏一点反应时间，避免连续卖多个时空核心动作粘连
-                await sleep(150);
-            }
-
-            logger.info(`[StrategyService] 时空核心售出成功。`);
-        }
+        if (confirmedForges && canContinue()) await this.updateEquipStateFromScreen();
     }
 
     /**
@@ -4469,7 +4322,7 @@ export class StrategyService {
      */
     private async executeLevelUpStrategy(): Promise<void> {
         const logSkip = (reason: string) => logger.info(`[StrategyService] 跳过升级: ${reason}`);
-        if (!this.canActInPlanning()) return logSkip("备战已结束或回合已变化");
+        if (!this.canActInPlanning() || this.unitPositionsDirty) return logSkip("备战已结束、回合已变化或阵面待确认");
         const gold = gameStateManager.getKnownGold();
         if (gold === null) return logSkip("金币未确认，等待 HUD 重读");
 
@@ -4477,7 +4330,7 @@ export class StrategyService {
         if (risk.desperate) logger.info(`[StrategyService] 容错评估: ${risk.reason}`);
         let observed = await this.updateLevelStateFromScreen();
         if (!this.canActInPlanning()) return logSkip("备战已结束或回合已变化");
-        if (!observed) return logSkip("等级无法校验");
+        if (!observed) return logSkip(risk.desperate ? "等级无法校验，余量改用于搜牌" : "等级无法校验");
         if (observed.level >= 10) return logSkip("已达到最高等级");
         if (observed.totalXp <= 0) return logSkip("经验无法校验");
 
@@ -4488,7 +4341,7 @@ export class StrategyService {
         const target = plan ? plan.targetLevel : this.getCriticalLevelTarget();
         if (plan && target !== observed.level + 1) return logSkip('目标不是当前已确认的下一级');
         if ((target !== null && target > observed.level) || (!plan && risk.desperate)) {
-            const floor = plan?.levelGoldFloor ?? 0;
+            const floor = risk.desperate ? 0 : plan?.levelGoldFloor ?? 0;
             const steps = 1;
             const goal = target !== null && target > observed.level ? target : observed.level + 1;
             for (let step = 0; step < steps && observed.level < goal && observed.level < 10; step++) {
@@ -4629,6 +4482,7 @@ export class StrategyService {
     }
 
     private getCloudShopGoldFloor(): number {
+        if (this.canActInPlanning() && this.getSurvivalRisk().desperate) return 0;
         const plan = this.economyPlan();
         return plan ? cloudShopGoldFloor(plan, gameStateManager.getGold()) : 0;
     }
@@ -4665,7 +4519,9 @@ export class StrategyService {
         let rollCount = 0;
         const plan = this.economyPlan();
         const desperate = this.getSurvivalRisk().desperate;
-        const maxRolls = plan?.maxRolls ?? (desperate || !this.cloud ? 30 : 3);
+        const maxRolls = desperate ? 30 : plan?.maxRolls ?? (!this.cloud ? 30 : 3);
+        if (desperate) logger.info(`[StrategyService] 紧急搜牌: 金币 ${gameStateManager.getKnownGold() ?? '未知'}，` +
+            `忽略经济留金与云端回合搜牌次数（原 ${plan?.maxRolls ?? '无'}），仍校验时间和购买空间`);
         if (maxRolls === 0) {
             logger.info("[StrategyService] 跳过搜牌: 云端计划本回合不搜牌");
             return;
@@ -4691,9 +4547,15 @@ export class StrategyService {
                 logger.info(`[StrategyService] 跳过搜牌: 金币未确认，已刷新 ${rollCount} 次`);
                 return;
             }
-            const canImproveBoard = this.buildBoardCandidatePool().some(unit => unit.source === 'bench');
-            const timeNeeded = Math.max(plan ? CLOUD_ROLL_START_MS : 0,
-                shopRollTimeNeeded(desperate, canImproveBoard, this.actionableEquipCount()));
+            if (this.unitPositionsDirty) {
+                logger.info(`[StrategyService] 停止搜牌: 阵面待重扫，已刷新 ${rollCount} 次`);
+                return;
+            }
+            const canImproveBoard = gameStateManager.getAvailableBoardSlots() > 0;
+            // 先做当前可执行的搜买；只为真实空人口和能穿的装备留时间。
+            const timeNeeded = desperate
+                ? Math.max(3_300, shopRollTimeNeeded(true, canImproveBoard, this.actionableEquipCount()))
+                : Math.max(plan ? CLOUD_ROLL_START_MS : 0, shopRollTimeNeeded(false, canImproveBoard, this.actionableEquipCount()));
             const timeLeft = this.planningTimeLeft();
             if (timeLeft < timeNeeded) {
                 logger.info(
@@ -4721,28 +4583,29 @@ export class StrategyService {
                     `不足以完成下一轮搜买及收尾`);
                 return;
             }
+            if (this.unitPositionsDirty) return;
+            if ((plan || desperate) && gameStateManager.getEmptyBenchSlotCount() <= 0 && !this.hasAffordableRollMerge(goldFloor)) {
+                if (this.planningTimeLeft() >= timeNeeded + 1_800) await this.cleanBench(1, this.canActInPlanning, 1);
+                if (gameStateManager.getEmptyBenchSlotCount() <= 0 || this.planningTimeLeft() < timeNeeded) {
+                    logger.info(`[StrategyService] 停止搜牌: 无法在余量内安全腾位，金币 ${gameStateManager.getKnownGold() ?? '未知'}，已刷新 ${rollCount} 次`);
+                    return;
+                }
+            }
             let abandonPending = false;
             if (this.pendingPurchase) {
                 const pending = this.pendingPurchase;
-                const canStillUseNextShop = gameStateManager.getEmptyBenchSlotCount() > 0 || this.hasAffordableRollMerge(goldFloor);
-                const abandoned = plan?.sellPriority?.some(intent => intent.champion === pending.champion);
-                if (!plan || !canStillUseNextShop || (!abandoned && (!desperate || plan.buyPriority?.includes(pending.champion)))) {
+                const nextShopUsable = gameStateManager.getEmptyBenchSlotCount() > 0 || this.hasAffordableRollMerge(goldFloor);
+                const abandoned = plan?.sellPriority?.some(intent => intent.champion === pending.champion) ||
+                    this.hasReachedStarTarget(pending.champion as ChampionKey);
+                const card = gameStateManager.getShopUnits()[pending.slot];
+                const buyableNow = card?.displayName === pending.champion &&
+                    (gameStateManager.getEmptyBenchSlotCount() > 0 || gameStateManager.canUpgradeAfterBuy(pending.champion)) &&
+                    (gameStateManager.getKnownGold() ?? -1) >= pending.price + goldFloor;
+                if (!nextShopUsable || (!abandoned && (!desperate || buyableNow))) {
                     logger.info('[StrategyService] 暂存购买等待备战席空位，暂停刷新商店');
                     return;
                 }
                 abandonPending = true;
-            }
-            if (plan && gameStateManager.getEmptyBenchSlotCount() <= 0 && !this.hasAffordableRollMerge(goldFloor)) {
-                const protectedNames = this.getCloudBenchProtections();
-                if (this.planningTimeLeft() < timeNeeded + 2_500 ||
-                    !await this.sellSingleTrashUnit(protectedNames, this.canActInPlanning)) {
-                    logger.info('[AI接管] 备战席已满，且无可确认的腾位或合星机会，停止搜牌');
-                    return;
-                }
-                if (this.planningTimeLeft() < timeNeeded) {
-                    logger.info('[AI接管] 腾位后剩余时间不足，停止搜牌');
-                    return;
-                }
             }
 
             // 1. 判断是否需要/可以 D 牌
@@ -4760,16 +4623,14 @@ export class StrategyService {
                 case BuyResult.BOUGHT:
                     // 买到了棋子，重置空转计数，尝试优化棋盘
                     consecutiveNoBuyRolls = 0;
-                    if (!desperate || this.cloudPlan?.fieldPriority.length || gameStateManager.getAvailableBoardSlots() > 0) {
-                        await this.optimizeBoard(targetChampions, !desperate || Boolean(this.cloudPlan?.fieldPriority.length));
-                    }
+                    await this.optimizeBoard(targetChampions, !desperate || this.planningTimeLeft() >= 7_000);
                     continue;
 
                 case BuyResult.BENCH_FULL:
-                    if (plan && !this.pendingPurchase && this.hasAffordableRollMerge(goldFloor) &&
+                    if ((plan || desperate) && (!this.pendingPurchase || desperate) && this.hasAffordableRollMerge(goldFloor) &&
                         ++consecutiveNoBuyRolls < maxConsecutiveNoBuyRolls) continue;
                     logger.info(
-                        `[StrategyService] D牌停止：备战席已满，无法继续购买`
+                        `[StrategyService] 停止搜牌: 备战席已满，无法继续购买，已刷新 ${rollCount} 次，金币 ${gameStateManager.getKnownGold() ?? '未知'}`
                     );
                     return;
 
@@ -4794,15 +4655,12 @@ export class StrategyService {
     private hasAffordableRollMerge(goldFloor: number): boolean {
         const gold = gameStateManager.getKnownGold();
         if (gold === null) return false;
-        return [...gameStateManager.getBoardUnitsWithLocation(), ...gameStateManager.getBenchUnitsWithIndex().map(({unit}) => unit)]
-            .some(({tftUnit}) => {
-                const name = tftUnit.displayName;
-                return isNormalCloudChampion(name) && !this.hasThreeStarCopy(name) &&
-                    gold >= goldFloor + SHOP_ROLL_COST + tftUnit.price && gameStateManager.canUpgradeAfterBuy(name) &&
-                    (this.cloudPlan?.buyPriority.includes(name) || this.getTargetChampions().some(unit => unit.name === name) ||
-                        gameStateManager.getBoardUnitsWithLocation().some(unit => unit.tftUnit.displayName === name) ||
-                        (this.cloudPlan?.highCostRoll && tftUnit.price >= 4));
-            });
+        const owned = gameStateManager.getOwnedChampionNames();
+        const candidates = new Map([...gameStateManager.getBoardUnitsWithLocation(),
+            ...gameStateManager.getBenchUnitsWithIndex().map(({unit}) => unit)].map(({tftUnit}) => [tftUnit.displayName, tftUnit]));
+        return [...candidates.values()].some(unit => gold >= goldFloor + SHOP_ROLL_COST + unit.price &&
+            gameStateManager.canUpgradeAfterBuy(unit.displayName) &&
+            this.analyzePurchaseDecision([unit], owned, this.targetChampionNames).length > 0);
     }
 
     /**
@@ -4813,7 +4671,7 @@ export class StrategyService {
      * @returns 本次是否执行了 D 牌（刷新商店）。
      */
     private async executeRollStrategy(requiredMs = CLOUD_ROLL_START_MS, abandonPending = false): Promise<boolean> {
-        if (!this.canActInPlanning()) return false;
+        if (!this.canActInPlanning() || this.unitPositionsDirty || this.planningTimeLeft() < requiredMs) return false;
         // 有暂存购买时不能刷新，否则商店里的目标棋子会被刷掉
         if (this.pendingPurchase && !abandonPending) return false;
         const gold = gameStateManager.getKnownGold();
@@ -4822,9 +4680,10 @@ export class StrategyService {
             return false;
         }
         const plan = this.economyPlan();
-        if (plan) {
-            const floor = plan.rollGoldFloor;
-            if (floor === null || plan.maxRolls <= 0 || this.planningTimeLeft() < requiredMs) return false;
+        const desperate = this.getSurvivalRisk().desperate;
+        if (plan || desperate) {
+            const floor = desperate ? 0 : plan?.rollGoldFloor;
+            if (floor == null || (!desperate && !plan?.maxRolls)) return false;
             if (gold < floor + SHOP_ROLL_COST + MIN_ROLL_PURCHASE_GOLD) {
                 logger.info(`[StrategyService] 停止搜牌: 金币 ${gold}，不足以刷新、买牌并保留 ${floor} 金`);
                 return false;
@@ -4834,9 +4693,7 @@ export class StrategyService {
                 if (this.pendingPurchase || !this.canActInPlanning() || this.planningTimeLeft() < requiredMs ||
                     (gameStateManager.getKnownGold() ?? 0) < floor + SHOP_ROLL_COST + MIN_ROLL_PURCHASE_GOLD) return false;
             }
-            await tftOperator.refreshShop();
-            await this.updateShopStateFromScreen();
-            return true;
+            return await this.refreshShopAndVerify();
         }
         // =========================
         // "节点搜"策略（面向保前四）
@@ -4919,204 +4776,52 @@ export class StrategyService {
 
         logger.info(`[StrategyService] D牌: 当前金币 ${currentGold}，底线 ${threshold}，原因: ${reason}，执行刷新...`);
 
-        // 执行刷新
-        await tftOperator.refreshShop();
-
-        // 刷新后重新识别商店和金币（不假设扣多少钱，因为某些海克斯会让刷新免费）
-        await this.updateShopStateFromScreen();
-
-        return true;
+        return await this.refreshShopAndVerify();
     }
 
-    /** 留金已由计划校验层处理，执行层不再因高费标记临时放宽。 */
     private getEffectiveRollGoldFloor(): number {
-        return this.economyPlan()?.rollGoldFloor ?? 0;
+        return this.getSurvivalRisk().desperate ? 0 : this.economyPlan()?.rollGoldFloor ?? 0;
     }
 
-    /**
-     * 获取购买原因（用于日志输出）
-     */
-    private getBuyReason(
-        unit: TFTUnit,
-        ownedChampions: Set<ChampionKey>,
-        targetChampions: Set<ChampionKey>
-    ): string {
+    private async refreshShopAndVerify(): Promise<boolean> {
+        const gold = gameStateManager.getKnownGold();
+        const before = gameStateManager.getShopUnits().map(unit => unit?.displayName);
+        await tftOperator.refreshShop();
+        await this.updateShopStateFromScreen();
+        if (!this.canActInPlanning()) return false;
+        const after = gameStateManager.getShopUnits();
+        const actual = gameStateManager.getKnownGold();
+        // 免费刷新也能通过变更后的可识别卡牌确认；不能用整个商店消失来证明刷新。
+        const changed = after.some((unit, i) => unit && unit.displayName !== before[i]);
+        if (after.some(Boolean) && (changed || (actual !== null && gold !== null && actual < gold))) return true;
+        logger.warn(`[StrategyService] 刷新未确认，停止搜牌: 金币 ${gold ?? '未知'} → ${actual ?? '未知'}`);
+        tftOperator.captureDiagnostic('roll-unconfirmed');
+        return false;
+    }
+
+    private getBuyReason(unit: TFTUnit, targetChampions: Set<ChampionKey>): string {
         const name = unit.displayName as ChampionKey;
         if (this.cloudPlan?.buyPriority.includes(name)) return `云端买牌优先 #${this.cloudPlan.buyPriority.indexOf(name) + 1}`;
-        if (targetChampions.has(name)) {
-            return '目标阵容棋子';
-        }
-        if (ownedChampions.has(name)) {
-            return '已有棋子，可升星';
-        }
-        if (this.cloudPlan?.highCostRoll && unit.price >= 4) {
-            return `梭哈高费 (${unit.price}费)`;
-        }
-        return `打工仔 (${unit.price}费)`;
+        if (gameStateManager.canUpgradeAfterBuy(name)) return '买入后预计立即合星';
+        if (this.currentLineup ? this.getTargetChampions().some(champion => champion.name === name) : targetChampions.has(name)) return '当前目标阵容';
+        if (gameStateManager.getBoardUnitsWithLocation().some(champion => champion.tftUnit.displayName === name)) return '场上棋子的升星材料';
+        return '可补人口或提升场上组合';
     }
 
-    /**
-     * 卖多余棋子策略
-     * @description
-     * 1. 凑利息：如果当前金币接近 10/20/30/40/50，尝试卖怪凑单
-     * 2. 清理打工仔：卖掉非目标且非对子的棋子
-     */
-    private async sellExcessUnits(): Promise<void> {
-        const currentGold = gameStateManager.getKnownGold();
-        const benchUnits = gameStateManager.getBenchUnitsWithIndex();
-
-        // 没有容错时不要再为了利息卖棋子：场上和备战席的棋子都是最后一搏的资本。
-        // 只有备战席实在太挤时才清理杂鱼，给搜牌腾位置。
-        if (this.getSurvivalRisk().desperate) {
-            logger.debug("[StrategyService] 没有容错，跳过凑利息卖棋");
-            if (benchUnits.length > 6) {
-                logger.info(`[StrategyService] 备战席拥挤 (${benchUnits.length}/9), 清理杂鱼...`);
-                await this.trySellTrashUnits();
-            }
-            return;
-        }
-
-        // 1. 计算离下一个利息点还差多少钱
-        // 利息点：10, 20, 30, 40, 50 (50以上不需要凑)
-        if (currentGold === null || currentGold >= 50) return;
-
-        const nextInterest = Math.floor(currentGold / 10 + 1) * 10;
-        const diff = nextInterest - currentGold;
-
-        // 如果差额在 2 金币以内 (比如 18, 19, 28, 29...)，尝试凑利息
-        if (diff > 0 && diff <= 2) {
-            logger.info(`[StrategyService] 尝试凑利息: 当前 ${currentGold}, 目标 ${nextInterest}, 需 ${diff} 金币`);
-            await this.trySellForGold(diff);
-        }
-
-        // 2. 如果备战席快满了 (>6个)，清理一波杂鱼
-        if (benchUnits.length > 6) {
-            logger.info(`[StrategyService] 备战席拥挤 (${benchUnits.length}/9), 清理杂鱼...`);
-            await this.trySellTrashUnits();
-        }
-    }
-
-    /**
-     * 尝试卖出棋子以获取指定金币
-     * @param amountNeeded 需要的金币数量
-     */
-    private async trySellForGold(amountNeeded: number): Promise<void> {
-        let currentAmount = 0;
-        const unitsToSell: { index: number; unit: BenchUnit }[] = [];
-
-        // 获取所有备战席棋子
-        const benchUnits = gameStateManager.getBenchUnitsWithIndex();
-
-        // 筛选可卖棋子：非目标阵容的棋子可卖，目标棋子绝不卖
-        const candidates = benchUnits.filter(({unit}) => {
-            const name = unit.tftUnit.displayName as ChampionKey;
-            // 不可售卖的棋子（训练假人、魔像等）排除
-            if (UNSELLABLE_BOARD_UNITS.has(name)) return false;
-            if (unit.equips.length > 0) return false;
-            if (this.cloud && !this.canSellBenchWithCloudGuard(unit)) return false;
-            // 如果是目标棋子，绝对不卖（还需要）
-            if (this.targetChampionNames.has(name)) return false;
-            // 梭哈高费时保留 4/5 费棋子
-            if (this.cloudPlan?.highCostRoll && unit.tftUnit.price >= 4) return false;
-            // 已经形成高羁绊 / 4-5 费 / 云端点名保留的棋子，不要为了 1-2 金币卖掉
-            if (this.shouldKeepUnitForSynergy(name, unit.tftUnit.price)) return false;
-            // 非目标棋子 → 可以卖（即使是对子也行，因为已不在目标阵容中）
-            return true;
-        });
-
-        // 排序优先级：
-        // 1. 星级低优先 (先卖 1 星，再卖 2 星)
-        // 2. 价格低优先 (同星级先卖便宜的)
-        candidates.sort((a, b) => {
-            if (a.unit.starLevel !== b.unit.starLevel) {
-                return a.unit.starLevel - b.unit.starLevel;
-            }
-            return a.unit.tftUnit.price - b.unit.tftUnit.price;
-        });
-
-        for (const candidate of candidates) {
-            if (currentAmount >= amountNeeded) break;
-
-            unitsToSell.push(candidate);
-            currentAmount += candidate.unit.tftUnit.price;
-        }
-
-        if (currentAmount >= amountNeeded) {
-            for (const {index, unit} of unitsToSell) {
-                logger.info(`[StrategyService] 卖出凑利息: ${unit.tftUnit.displayName} (${unit.starLevel}星, +${unit.tftUnit.price})`);
-                const sold = await tftOperator.sellUnit(`SLOT_${index + 1}`, this.canActInPlanning);
-                if (!sold) {
-                    logger.warn(`[StrategyService] 卖出凑利息未生效: ${unit.tftUnit.displayName}`);
-                    continue;
-                }
-                gameStateManager.setBenchSlotEmpty(index);
-                gameStateManager.creditGold(unit.tftUnit.price);
-                await sleep(200);
-            }
-        }
-    }
-
-    /**
-     * 清理备战席的杂鱼
-     * @description 卖掉备战席中不需要的棋子：
-     *              - 目标棋子 → 保留（除非场上已有更高星的同名棋子）
-     *              - 目标棋子的对子 → 保留（还能三连升星）
-     *              - 非目标棋子 → 直接卖掉（即使是对子也卖，因为已不在目标阵容中）
-     *
-     *              随着等级提升，targetChampionNames 会缩小（低等级打工仔被剔除），
-     *              因此之前的打工棋子会变成"杂鱼"被清理掉。
-     */
-    private async trySellTrashUnits(canContinue = this.canActInPlanning, stopOnceFree = false): Promise<void> {
-        // 阵容还没锁定（目标棋子为空）时先别清理，避免开局把打工棋子卖光
-        if (this.targetChampionNames.size === 0 && !this.currentLineup) {
-            logger.debug("[StrategyService] 目标棋子尚未确定，跳过备战席清理");
-            return;
-        }
-
-        const benchUnits = gameStateManager.getBenchUnitsWithIndex();
-
-        for (const {index, unit} of benchUnits) {
-            if (!canContinue() || (stopOnceFree && gameStateManager.getEmptyBenchSlotCount() > 0)) return;
-            const name = unit.tftUnit.displayName as ChampionKey;
-
-            // 不可售卖的棋子（训练假人、魔像等）直接跳过，卖了也没用
-            if (UNSELLABLE_BOARD_UNITS.has(name)) continue;
-            if (unit.equips.length > 0) continue;
-            if (this.cloud && !this.canSellBenchWithCloudGuard(unit)) continue;
-
-            // 目标棋子的判断
-            if (this.targetChampionNames.has(name)) {
-                continue;
-            }
-
-            // 梭哈高费时保留 4/5 费棋子，作为转阵容的资本
-            if (this.cloudPlan?.highCostRoll && unit.tftUnit.price >= 4) {
-                continue;
-            }
-
-            // 已经形成高羁绊 / 4-5 费 / 云端点名保留的棋子，不要当杂鱼卖掉。
-            // 这是“变阵后把另一套的高羁绊棋子卖掉”的主要修复点。
-            if (this.shouldKeepUnitForSynergy(name, unit.tftUnit.price)) {
-                logger.debug(
-                    `[StrategyService] 保留非目标棋子(羁绊/高费/云端优先): ${name} ` +
-                    `(￥${unit.tftUnit.price}, 羁绊: ${this.getChampionTraits(name).join('/') || '无'})`
-                );
-                continue;
-            }
-
-            // 非目标棋子 → 直接卖掉（不管是不是对子，因为已不在目标阵容中了）
-            // 例如：4 级时提莫是目标打工仔，到了 7 级提莫已不在目标里，
-            // 即使备战席有 2 个 1★ 提莫，三连成 2★ 也没什么用，应该卖掉腾位置
-            logger.info(`[StrategyService] 清理杂鱼: ${name} (非目标棋子)`);
-            if (!canContinue()) return;
-            const sold = await tftOperator.sellUnit(`SLOT_${index + 1}`, canContinue);
-            if (!sold) {
-                logger.warn(`[StrategyService] 清理杂鱼未生效: ${name}`);
-                continue;
-            }
-            gameStateManager.setBenchSlotEmpty(index);
-            gameStateManager.creditGold(unit.tftUnit.price);
-            await sleep(100);
+    /** 本地非紧急运营：只用已核实的闲置一星牌凑利息。 */
+    private async sellForInterest(): Promise<void> {
+        if (!this.currentLineup || !this.canActInPlanning() || this.unitPositionsDirty || this.getSurvivalRisk().desperate) return;
+        const gold = gameStateManager.getKnownGold();
+        if (gold === null || gold >= 50 || gold % 10 < 8) return;
+        const goal = Math.floor(gold / 10 + 1) * 10;
+        const protections = this.getBenchProtections();
+        const candidates = this.getBenchSaleCandidates(protections).filter(({unit}) => unit.starLevel === 1);
+        if (candidates.reduce((sum, {unit}) => sum + unit.tftUnit.price, 0) < goal - gold) return;
+        for (const {index, unit} of candidates.slice(0, 2)) {
+            const current = gameStateManager.getKnownGold();
+            if (current === null || current >= goal || !this.canActInPlanning() || this.unitPositionsDirty) break;
+            if (this.benchKeepReason(unit, protections) || !await this.sellVerifiedBenchUnit(index, unit, this.canActInPlanning)) continue;
+            logger.info(`[StrategyService] 卖出闲置棋子凑利息: ${unit.tftUnit.displayName}，金币 ${current} → ${gameStateManager.getKnownGold() ?? '未知'}`);
         }
     }
 
@@ -5127,7 +4832,7 @@ export class StrategyService {
      *              一次只调整一个棋子，避免连续拖拽把备战时间吃满。
      */
     private async adjustPositions(): Promise<void> {
-        if (!this.canActInPlanning()) return;
+        if (!this.canActInPlanning() || this.unitPositionsDirty) return;
         const boardUnits = gameStateManager.getBoardUnitsWithLocation();
         if (boardUnits.length === 0) return;
 
@@ -5191,6 +4896,10 @@ export class StrategyService {
 
             const target = targetLoc ?? this.findBestPositionForUnit(unit);
             if (!target || target === unit.location) continue;
+            if (gameStateManager.getSlotMeta(unit.location) && !gameStateManager.isSlotVerified(unit.location)) {
+                logger.debug(`[StrategyService] 调整站位跳过未验证棋子: ${name}@${unit.location}`);
+                return;
+            }
 
             logger.info(
                 `[StrategyService] 调整站位${cloudRole ? '(云端指定)' : ''}: ` +
@@ -5220,6 +4929,7 @@ export class StrategyService {
      * @returns 是否执行了装备策略（用于日志/调试）
      */
     private async executeEquipStrategy(maxOperations = 10, allowRework = true): Promise<boolean> {
+        if (this.unitPositionsDirty) return false;
         if (!this.canActInPlanning()) return false;
         // 先判断是否满足执行条件
         const gate = this.getEquipStrategyGateDecision();
@@ -5631,6 +5341,11 @@ export class StrategyService {
                 if (candidate) {
                     logger.debug(`[AI接管] 跳过定位不匹配的云端装备: ${pair.item} -> ${pair.champion}`);
                 }
+                continue;
+            }
+            // 目标身份不确认时不给装备，避免把装备穿到历史推断的棋子上。
+            if (gameStateManager.getSlotMeta(target.location) && !gameStateManager.isSlotVerified(target.location)) {
+                logger.debug(`[AI接管] 跳过未验证的装备目标: ${pair.item} -> ${pair.champion}@${target.location}`);
                 continue;
             }
 
@@ -6377,6 +6092,8 @@ export class StrategyService {
         return {
             round: this.getCurrentStageText(),
             phase: 'augment',
+            stateVersion: gameStateManager.getStateVersion(),
+            stateHealth: this.cloudStateHealth(),
             timeLeftMs: Math.max(0, Math.round(this.planningTimeLeft())), timeLeftSource: 'estimated',
             gold: this.cloudHud?.gold ?? snapshot.gold,
             level: this.cloudHud?.level ?? snapshot.level,
@@ -6385,8 +6102,10 @@ export class StrategyService {
             playerRank: playerStatus.rank,
             streak: this.lastKnownStreak,
             recentResults: this.recentRoundResults,
-            board: snapshot.boardUnits.flatMap(unit => unit ? [this.toCloudUnit(unit.tftUnit, unit.starLevel, unit.equips, {position: unit.location})] : []),
-            bench: snapshot.benchUnits.flatMap(unit => unit ? [this.toCloudUnit(unit.tftUnit, unit.starLevel, unit.equips, {benchSlot: this.benchSlotNumber(unit.location)})] : []),
+            board: snapshot.boardUnits.flatMap(unit => unit ? [this.toCloudUnit(unit.tftUnit, unit.starLevel, unit.equips,
+                {position: unit.location}, this.cloudVerification(unit.location))] : []),
+            bench: snapshot.benchUnits.flatMap(unit => unit ? [this.toCloudUnit(unit.tftUnit, unit.starLevel, unit.equips,
+                {benchSlot: this.benchSlotNumber(unit.location)}, this.cloudVerification(unit.location))] : []),
             shop: [],
             items: snapshot.equipments.map(item => item.name),
             lineups: this.toCloudLineups(),
@@ -6566,300 +6285,202 @@ export class StrategyService {
         await sleep(500);
 
         // 4. 刷新游戏状态（选项消失后，商店/棋盘等可重新识别）
-        await this.refreshGameState();
+        await this.refreshGameState(this.canActInPlanning);
 
         // 5. 选完后进入正常备战阶段，可以正常运营
         await this.executeCommonStrategy();
     }
 
-    /**
-     * 购买棋子并更新游戏状态
-     * @param shopSlotIndex 商店槽位索引 (0-4)
-     * @returns SingleBuyResult 购买结果
-     *
-     * @description 这是一个核心方法，负责：
-     *              1. 检查购买条件（金币、备战席空位、是否能升星）
-     *              2. 执行购买操作
-     *              3. 更新 GameStateManager 中的状态（金币、备战席、商店）
-     *
-     * TFT 合成规则：
-     * - 3 个 1★ 同名棋子 → 自动合成 1 个 2★
-     * - 合成时，场上的棋子优先变为高星，备战席的棋子被消耗
-     * - 如果都在备战席，靠左（索引小）的棋子变为高星，其他被消耗
-     *
-     * 购买后状态变化：
-     * - 情况 A：备战席有空位，不能升星
-     *   → 新棋子放入最左边的空位
-     * - 情况 B：能升星（已有 2 个 1★）
-     *   - B1：场上 1 个 + 备战席 1 个 → 场上棋子升 2★，备战席棋子消失
-     *   - B2：备战席 2 个 → 靠左的升 2★，另一个消失
-     * - 情况 C：备战席满且不能升星
-     *   → 尝试卖棋子腾位置，如果无法腾位置则返回 BENCH_FULL
-     */
+    /** 点击一次，确认游戏接受购买后再更新金币、商店和阵面。 */
     private async buyAndUpdateState(
         shopSlotIndex: ShopSlotIndex,
         canContinue = this.canActInPlanning,
         goldFloor = 0,
     ): Promise<SingleBuyResult> {
-        if (!canContinue()) return SingleBuyResult.FAILED;
-        // 1. 获取商店棋子信息
-        const shopUnits = gameStateManager.getShopUnits();
-        const unit = shopUnits[shopSlotIndex];
-
-        if (!unit) {
-            logger.error(`[StrategyService] 商店槽位 ${shopSlotIndex} 为空，无法购买`);
-            return SingleBuyResult.FAILED;
-        }
-
-        const championName = unit.displayName;
+        if (!canContinue() || this.unitPositionsDirty) return SingleBuyResult.UNCONFIRMED;
+        const unit = gameStateManager.getShopUnits()[shopSlotIndex];
+        if (!unit) return SingleBuyResult.FAILED;
+        const championName = unit.displayName as ChampionKey;
         const price = unit.price;
-
-        // 2. 检查金币是否足够
         const currentGold = gameStateManager.getKnownGold();
-        if (currentGold === null) {
-            logger.info("[StrategyService] 跳过购买: 金币未确认");
-            return SingleBuyResult.FAILED;
-        }
-        if (currentGold < price + goldFloor) {
-            logger.error(
-                `[StrategyService] 金币不足，无法购买 ${championName}` +
-                `（需要 ${price}，当前 ${currentGold}）`
-            );
-            return SingleBuyResult.NOT_ENOUGH_GOLD;
-        }
+        if (currentGold === null || currentGold < price + goldFloor) return SingleBuyResult.NOT_ENOUGH_GOLD;
 
-        // 2.1 点击前确认商店槽位真的有棋子：本地商店状态可能落后于画面
-        //     （例如刚刷新过商店）。如果实际上是空槽，点击不会买到任何东西，
-        //     后面的确认逻辑却会看到"空槽"而误判为购买成功。
-        if (await tftOperator.isShopSlotEmpty(shopSlotIndex)) {
-            logger.warn(`[StrategyService] 商店槽位 ${shopSlotIndex + 1} 实际已空，清理本地状态`);
-            gameStateManager.setShopSlotEmpty(shopSlotIndex);
-            return SingleBuyResult.FAILED;
-        }
-
-        // 3. 检查备战席空位和升星情况
-        let emptyBenchSlots = gameStateManager.getEmptyBenchSlotCount();
-        if (emptyBenchSlots <= 0) {
-            // 本地记录可能是上一轮操作后的旧状态：先扫一次真实占位，
-            // 避免明明有空位却提前去卖棋子。
-            await this.refreshBenchOccupancyFromScreen();
-            emptyBenchSlots = gameStateManager.getEmptyBenchSlotCount();
+        // 满席前先按画面校验；占位但未知身份的槽位也不能覆盖。
+        let benchBefore = await this.readBenchOccupancy();
+        if (!canContinue() || !benchBefore) return SingleBuyResult.UNCONFIRMED;
+        const expectedBench = gameStateManager.getBenchOccupiedSlots();
+        if (expectedBench.size !== benchBefore.size || [...benchBefore].some(location => !expectedBench.has(location))) {
+            logger.warn(`[StrategyService] 买前发现备战席占位变化，暂缓购买: ${championName}@${shopSlotIndex + 1}`);
+            this.unitPositionsDirty = true;
+            await this.refreshUnitPositionsAfterMutation('buy-precheck', canContinue, expectedBench);
+            return SingleBuyResult.UNCONFIRMED;
         }
         const canUpgrade = gameStateManager.canUpgradeAfterBuy(championName);
-
-        // 4. 判断是否可以购买
-        if (emptyBenchSlots <= 0 && !canUpgrade) {
-            logger.warn(
-                `[StrategyService] 备战席已满且买了不能升星，先尝试卖杂鱼腾位置: ${championName}`
-            );
-
-            // 卖一个非目标棋子腾位置；保护当前阵容目标和正在买的这个棋子
-            const protectedNames = this.cloudPlan ? this.getCloudBenchProtections() : new Set<string>(this.targetChampionNames);
-            protectedNames.add(championName as ChampionKey);
-            const sold = (!this.cloudPlan || (this.canActInPlanning() && this.isImportantPurchase(championName as ChampionKey))) &&
-                await this.sellSingleTrashUnit(protectedNames, canContinue);
-            if (!canContinue()) return SingleBuyResult.FAILED;
-
-            if (!sold || gameStateManager.getEmptyBenchSlotCount() <= 0) {
-                if ((!this.cloudPlan || this.canActInPlanning()) && this.isImportantPurchase(championName as ChampionKey)) {
-                    // 没有安全的棋子可卖：锁住商店，等待后续腾位。
-                    if (!this.pendingPurchase) {
-                        this.pendingPurchase = {slot: shopSlotIndex, champion: championName, price, roundsHeld: 0};
-                        // 锁定商店，防止下一回合自动刷新把目标刷掉
-                        await tftOperator.setShopLock(true);
-                        logger.info(
-                            `[StrategyService] 备战席已满，暂存购买 ${championName}，` +
-                            `锁定商店等待腾出位置`
-                        );
-                    }
+        if (benchBefore.size >= 9 && !canUpgrade) {
+            if (this.canActInPlanning() && (this.currentLineup || this.cloudPlan)) {
+                const protectedNames = this.getBenchProtections();
+                protectedNames.add(championName);
+                if (await this.sellSingleTrashUnit(protectedNames, canContinue)) benchBefore = await this.readBenchOccupancy();
+            }
+            if (!canContinue() || !benchBefore || this.unitPositionsDirty) return SingleBuyResult.UNCONFIRMED;
+            if (benchBefore.size >= 9) {
+                if (this.canActInPlanning() && this.planningTimeLeft() >= 2_000 && this.isImportantPurchase(championName) && !this.pendingPurchase) {
+                    await tftOperator.setShopLock(true);
+                    // 记录已经提交的锁定，即便此时切入战斗，也能在新回合解锁。
+                    if (!this.isGameEnded && gameStateManager.hasSnapshot()) this.pendingPurchase = {slot: shopSlotIndex, champion: championName, price, roundsHeld: 0};
+                    logger.info(`[StrategyService] 备战席已满，暂存购买 ${championName}，锁定商店等待腾位`);
                 }
                 return SingleBuyResult.BENCH_FULL;
             }
-
-            logger.info(`[StrategyService] 已卖出杂鱼腾出备战席，继续购买 ${championName}`);
         }
+        const shopEmpty = await tftOperator.isShopSlotEmpty(shopSlotIndex).catch(() => null);
+        if (shopEmpty === null) {
+            logger.warn(`[StrategyService] 购买未执行: ${championName}@${shopSlotIndex + 1}，商店画面无法确认`);
+            tftOperator.captureDiagnostic(`buy-precheck-${shopSlotIndex + 1}`);
+            return SingleBuyResult.UNCONFIRMED;
+        }
+        if (!canContinue() || (this.canActInPlanning() && this.planningTimeLeft() < 2_000)) return SingleBuyResult.FAILED;
+        if (shopEmpty) {
+            logger.warn(`[StrategyService] 购买未执行: ${championName}@${shopSlotIndex + 1}，商店槽位已空`);
+            gameStateManager.setShopSlotEmpty(shopSlotIndex);
+            return SingleBuyResult.FAILED;
+        }
+        const goldBefore = gameStateManager.getKnownGold();
+        if (goldBefore === null || goldBefore < price + goldFloor) return SingleBuyResult.NOT_ENOUGH_GOLD;
+        const generation = this.gameGeneration;
+        logger.debug(`[StrategyService] 尝试购买 ${championName}@${shopSlotIndex + 1} (￥${price})${canUpgrade ? ' [预计合星]' : ''}`);
 
-        // 5. 执行购买操作（调用 TftOperator）
-        //    商店槽位是 1-5，所以要 +1
-        logger.info(
-            `[StrategyService] 购买 ${championName} (￥${price})` +
-            (canUpgrade ? ' [可升星]' : '')
-        );
-        const goldBeforeClick = gameStateManager.getKnownGold();
-        if (!canContinue() || (this.cloudPlan && this.canActInPlanning() && this.planningTimeLeft() < 2_000) ||
-            gameStateManager.getShopUnits()[shopSlotIndex]?.displayName !== championName) return SingleBuyResult.FAILED;
-        if (goldBeforeClick === null || goldBeforeClick < price + goldFloor) return SingleBuyResult.NOT_ENOUGH_GOLD;
-        await tftOperator.buyAtSlot(shopSlotIndex + 1);
-
-        // 5.1 必须确认购买真的生效：备战席满、金币不足、窗口失焦时，
-        //     点商店不会产生任何效果。不能只凭"点过了"就扣金币/加棋子，
-        //     否则本地状态会和游戏实际状态越差越多（之后还会误以为有空格）。
-        const purchase = await this.confirmPurchase(shopSlotIndex, price, goldBeforeClick, canContinue);
-        if (!purchase.confirmed) {
-            if (!canContinue()) return SingleBuyResult.FAILED;
-
-            // 以画面上的真实占位修正本地判断：有时候只是本地以为有空位。
-            await this.refreshBenchOccupancyFromScreen();
-            const actuallyFull = gameStateManager.getEmptyBenchSlotCount() <= 0;
-            logger.warn(
-                `[StrategyService] 未能确认购买 ${championName}（${purchase.reason}），` +
-                `备战席${actuallyFull ? '确实已满' : '仍有空位'}`
-            );
-
-            if (actuallyFull && canContinue() && (!this.cloudPlan || this.canActInPlanning()) &&
-                this.isImportantPurchase(championName as ChampionKey) && !this.pendingPurchase) {
-                this.pendingPurchase = {slot: shopSlotIndex, champion: championName, price, roundsHeld: 0};
-                await tftOperator.setShopLock(true);
-                logger.info(
-                    `[StrategyService] 备战席已满，暂存购买 ${championName}，锁定商店等待腾出位置`
-                );
+        // 先标记为待确认；如果点击后回合切换或截图抛错，不继承买前的阵面位置。
+        this.unitPositionsDirty = true;
+        const result = await (async () => {
+            try {
+                await tftOperator.buyAtSlot(shopSlotIndex + 1);
+                return await this.confirmPurchase(shopSlotIndex, price, goldBefore, benchBefore, canUpgrade, canContinue);
+            } catch (error) {
+                return {status: 'unconfirmed' as const, reason: String(error)};
             }
-
-            return actuallyFull ? SingleBuyResult.BENCH_FULL : SingleBuyResult.FAILED;
+        })();
+        if (generation !== this.gameGeneration || this.isGameEnded) return SingleBuyResult.UNCONFIRMED;
+        if (result.status !== 'confirmed') {
+            logger.warn(`[StrategyService] 购买${result.status === 'rejected' ? '失败' : '未确认'}: ` +
+                `${championName}@${shopSlotIndex + 1}（${result.reason}）`);
+            tftOperator.captureDiagnostic(`buy-${result.status}-${shopSlotIndex + 1}`);
+            if (result.status === 'rejected') {
+                this.unitPositionsDirty = false;
+                return SingleBuyResult.FAILED;
+            }
+            gameStateManager.updateGold(null);
+            gameStateManager.markModelStale(`buy-unconfirmed-${shopSlotIndex + 1}`);
+            return SingleBuyResult.UNCONFIRMED;
         }
 
-        // 6. 购买成功，更新 GameStateManager 状态
-        // 6.1 扣减金币（确认时读到了真实金币就用真实值，避免 OCR 误差累积）
-        if (purchase.gold !== null) {
-            gameStateManager.updateGold(purchase.gold);
-        } else {
-            gameStateManager.deductGold(price);
-        }
-
-        // 6.2 清空商店槽位
+        // 成功有窗口证据，不以“多出一张备战牌”为必需条件（买后可能立即合星）。
+        gameStateManager.updateGold(result.gold ?? goldBefore - price);
+        this.goldReference = gameStateManager.getKnownGold();
         gameStateManager.setShopSlotEmpty(shopSlotIndex);
-
-        // 6.3 更新备战席/棋盘状态
-        if (canUpgrade) {
-            // 能升星：找到参与合成的 2 个 1★ 棋子
-            this.handleUpgradeAfterBuy(championName);
+        logger.info(`[StrategyService] 购买成功: ${championName}@${shopSlotIndex + 1} (￥${price})，` +
+            `${result.reason}，金币 ${goldBefore} → ${this.goldReference}`);
+        if (result.newSlot && !gameStateManager.getBenchOccupiedSlots().has(result.newSlot)) {
+            const index = gameStateManager.getBenchLocationIndex(result.newSlot);
+            gameStateManager.setBenchSlotUnit(index, {location: result.newSlot, tftUnit: unit, starLevel: 1, equips: []});
+            gameStateManager.updateBenchOccupiedSlots([...benchBefore, result.newSlot]);
+            this.unitPositionsDirty = false;
         } else {
-            // 不能升星：新棋子放入备战席最左边的空位
-            const emptySlotIndex = gameStateManager.getFirstEmptyBenchSlotIndex();
-
-            if (emptySlotIndex === -1) {
-                // 理论上不应该发生，因为前面已经检查过
-                logger.error(`[StrategyService] 备战席没有空位，但购买已执行`);
-            } else {
-                // 构造新的 BenchUnit 对象
-                // 商店买的棋子都是 1 星，且没有装备
-                const newBenchUnit: BenchUnit = {
-                    location: `SLOT_${emptySlotIndex + 1}` as BenchLocation,  // 索引 0 对应 SLOT_1
-                    tftUnit: unit,  // 商店棋子信息
-                    starLevel: 1,   // 商店买的都是 1 星
-                    equips: [],     // 刚买的棋子没有装备
-                };
-
-                gameStateManager.setBenchSlotUnit(emptySlotIndex, newBenchUnit);
-
-                logger.debug(
-                    `[StrategyService] ${championName} 放入备战席槽位 ${emptySlotIndex} (SLOT_${emptySlotIndex + 1})`
-                );
-            }
+            // 合星可能消耗整个槽位、移动场上棋子、甚至连锁升三星。绝不按购买前坐标模拟。
+            logger.info(`[StrategyService] ${championName} ${canUpgrade ? '预计合星' : '落点变化'}，重新识别棋盘和备战席`);
+            await sleep(300);
+            await this.refreshUnitPositionsAfterMutation(`buy-${shopSlotIndex + 1}`, canContinue, result.bench ?? benchBefore);
         }
-
         return SingleBuyResult.SUCCESS;
     }
 
-    /**
-     * 确认一次商店购买是否真的生效
-     * @description TFT 在备战席已满时点击商店不会买下棋子：
-     *              商店槽位还在、金币也不会减少。这里同时看两个信号：
-     *              1) 商店槽位变成空槽（最可靠）
-     *              2) 金币减少至少 price（OCR 读不到时作为兜底）
-     *              两个信号都没有就按购买失败处理。
-     */
+    /** 联合商店/备战席/金币复核；一次 OCR 波动、弹层或空槽都不是成功证据。 */
     private async confirmPurchase(
-        shopSlotIndex: ShopSlotIndex,
-        price: number,
-        goldBefore: number,
-        canContinue: () => boolean,
-    ): Promise<{confirmed: boolean; gold: number | null; reason: string}> {
-        const deadline = Date.now() + 1400;
-        // 只有"真的看到金币减少了"才把它带回去；商店槽位清空时如果没读到
-        // 新的金币数，调用方会退回按价格扣减，避免把购买前的旧金币写回状态。
-        let decreasedGold: number | null = null;
-
-        while (Date.now() < deadline) {
-            await sleep(160);
-            if (!canContinue()) return {confirmed: false, gold: decreasedGold, reason: "回合/战斗状态已变化"};
-
-            if (await tftOperator.isShopSlotEmpty(shopSlotIndex)) {
-                return {confirmed: true, gold: decreasedGold, reason: "商店槽位已清空"};
+        slot: ShopSlotIndex, price: number, goldBefore: number, benchBefore: ReadonlySet<BenchLocation>,
+        expectMerge: boolean, canContinue: () => boolean,
+    ): Promise<{status: 'confirmed'; gold: number | null; newSlot?: BenchLocation; bench?: ReadonlySet<BenchLocation>; reason: string} |
+                {status: 'rejected' | 'unconfirmed'; reason: string}> {
+        let unchanged = 0;
+        let reason = '回合/战斗状态已变化';
+        for (let poll = 0; poll < 3 && canContinue(); poll++) {
+            await sleep(poll === 0 ? 180 : 120);
+            if (!canContinue()) break;
+            const [shopEmpty, bench] = await Promise.all([
+                tftOperator.isShopSlotEmpty(slot).catch(() => null), this.readBenchOccupancy(),
+            ]);
+            if (!canContinue()) return {status: 'unconfirmed', reason: '回合/战斗状态已变化'};
+            const added = bench ? [...bench].filter(location => !benchBefore.has(location)) : [];
+            const removed = bench ? [...benchBefore].filter(location => !bench.has(location)) : [];
+            const newSlot = added.length === 1 && removed.length === 0 ? added[0] : undefined;
+            if (shopEmpty === true && newSlot && !expectMerge) {
+                return {status: 'confirmed', newSlot, gold: null, reason: `商店空槽 + 备战席新增 ${newSlot}`};
             }
-
             const gold = await tftOperator.getCoinCount(goldBefore);
-            if (gold !== null && gold <= goldBefore - price) {
-                decreasedGold = gold;
-                return {confirmed: true, gold, reason: `金币 ${goldBefore} → ${gold}`};
+            if (!canContinue()) return {status: 'unconfirmed', reason: '回合/战斗状态已变化'};
+            if (shopEmpty === true && gold === goldBefore - price) {
+                return {status: 'confirmed', gold, bench: bench ?? undefined,
+                    newSlot: expectMerge ? undefined : newSlot, reason: '商店空槽 + 金币扣款'};
             }
+            const same = shopEmpty === false && gold === goldBefore && bench && added.length === 0 && removed.length === 0;
+            unchanged = same ? unchanged + 1 : 0;
+            reason = `商店=${shopEmpty === null ? '?' : shopEmpty ? '空' : '有牌'}，金币=${gold ?? '?'}，` +
+                `备战席变化=${bench ? `+${added.length}/-${removed.length}` : '?'}`;
         }
-
-        // 最后一次补查，避免刚好在轮询结束后完成购买动画
-        if (await tftOperator.isShopSlotEmpty(shopSlotIndex)) {
-            return {confirmed: true, gold: decreasedGold, reason: "商店槽位已清空"};
-        }
-        return {confirmed: false, gold: decreasedGold, reason: "商店槽位仍在且金币没有减少"};
+        return unchanged >= 2 && canContinue()
+            ? {status: 'rejected', reason: '商店、金币、备战席均未变化'}
+            : {status: 'unconfirmed', reason};
     }
 
-    /** 用画面上的真实占位修正本地备战席判断（购买失败/腾位置后调用） */
-    private async refreshBenchOccupancyFromScreen(): Promise<void> {
+    private async readBenchOccupancy(): Promise<Set<BenchLocation> | null> {
         try {
             const occupied = await tftOperator.getBenchOccupiedSlots();
-            gameStateManager.updateBenchOccupiedSlots([...occupied]);
+            // 无血条的锻造器不应被下一次扫描当成空槽。
+            const bench = gameStateManager.getBenchUnits();
+            for (const location of gameStateManager.getBenchOccupiedSlots()) {
+                const unit = bench[gameStateManager.getBenchLocationIndex(location)];
+                if (!unit || (unit.starLevel === -1 && !isNormalCloudChampion(unit.tftUnit.displayName))) occupied.add(location);
+            }
+            return occupied;
         } catch (error) {
-            logger.debug(
-                `[StrategyService] 刷新备战席占位失败: ${error instanceof Error ? error.message : error}`
-            );
+            logger.warn(`[StrategyService] 未能读取备战席占位: ${String(error)}`);
+            return null;
         }
     }
 
-    /**
-     * 处理购买后的升星逻辑
-     * @param championName 购买的棋子名称
-     * @description 当购买的棋子能触发升星时，更新 GameStateManager 中的状态：
-     *              - 找到参与合成的 2 个 1★ 棋子位置
-     *              - 决定哪个棋子升级、哪个棋子消失
-     *              - 更新对应槽位的状态
-     *
-     * TFT 合成优先级：
-     * 1. 如果场上有 1★，场上的棋子升级，备战席的消失
-     * 2. 如果都在备战席，索引小（靠左）的升级，另一个消失
-     */
-    private handleUpgradeAfterBuy(championName: string): void {
-        // 获取所有 1★ 棋子的位置
-        const positions = gameStateManager.findOneStarChampionPositions(championName);
-
-        if (positions.length < 2) {
-            // 理论上不应该发生，因为 canUpgradeAfterBuy 已经检查过
-            logger.warn(
-                `[StrategyService] 升星异常：${championName} 只找到 ${positions.length} 个 1★`
-            );
-            return;
+    /** 同一备战窗口内重新采集位置+身份；战斗中或窗口太短时留到下个备战回合。 */
+    private async refreshUnitPositionsAfterMutation(
+        reason: string, canContinue: () => boolean, knownBench?: ReadonlySet<BenchLocation>,
+    ): Promise<boolean> {
+        const snapshot = gameStateManager.getSnapshotSync();
+        const keepReading = () => canContinue() && this.canActInPlanning() && this.planningTimeLeft() > 1_400 &&
+            gameStateManager.getSnapshotSync() === snapshot;
+        if (!snapshot || !keepReading() || this.planningTimeLeft() < 3_500) {
+            logger.info(`[StrategyService] ${reason} 暂缓重扫：不在备战或余量不足，本回合不再使用旧坐标`);
+            gameStateManager.markModelStale(`${reason}:rescan-deferred`);
+            return false;
         }
-
-        // 取前 2 个位置（已按优先级排序：场上优先，然后按索引从小到大）
-        const [first, second] = positions;
-
-        logger.info(
-            `[StrategyService] ${championName} 升星：` +
-            `${first.location}[${first.index}] 升为 2★，` +
-            `${second.location}[${second.index}] 消失`
-        );
-
-        // 第一个位置的棋子升级为 2★
-        if (first.location === 'board') {
-            gameStateManager.updateBoardSlotStarLevel(first.index, 2);
-        } else {
-            gameStateManager.updateBenchSlotStarLevel(first.index, 2);
+        try {
+            const benchUnits = await tftOperator.getBenchInfo(keepReading, knownBench);
+            const boardUnits = keepReading() ? await tftOperator.getFightBoardInfo(keepReading) : [];
+            if (!keepReading() || benchUnits.length !== 9 || boardUnits.length !== 28) {
+                logger.info(`[StrategyService] ${reason} 重扫未完成：回合或时间预算已变化，不覆盖阵面快照`);
+                gameStateManager.markModelStale(`${reason}:rescan-incomplete`);
+                return false;
+            }
+            gameStateManager.replaceUnitPositions({benchUnits, boardUnits,
+                benchOccupiedSlots: [...tftOperator.getLastBenchOccupiedSlots()],
+                boardOccupiedSlots: [...tftOperator.getLastBoardOccupiedSlots()]});
+            this.unitPositionsDirty = false;
+            logger.info(`[StrategyService] 阵面已重扫 (${reason})：棋盘 ${boardUnits.filter(Boolean).length}/${gameStateManager.getBoardUnitCount()}，` +
+                `备战席 ${benchUnits.filter(Boolean).length}/${gameStateManager.getBenchOccupiedSlots().size}；` +
+                [...boardUnits, ...benchUnits].flatMap(unit => unit ? [`${unit.tftUnit.displayName}${unit.starLevel}★@${unit.location}`] : []).join('、'));
+            return true;
+        } catch (error) {
+            logger.warn(`[StrategyService] 阵面重扫失败 (${reason}): ${String(error)}`);
+            tftOperator.captureDiagnostic(`rescan-${reason}`);
+            gameStateManager.markModelStale(`${reason}:rescan-failed`);
+            return false;
         }
-
-        // 第二个位置的棋子消失
-        if (second.location === 'bench') {
-            gameStateManager.setBenchSlotEmpty(second.index);
-        }
-        // 注意：如果第二个在棋盘上，理论上不会发生（因为场上棋子优先升级）
-        // 但如果真的发生了，我们不处理棋盘槽位清空（棋盘上的棋子不会因合成消失）
     }
 
     // ============================================================
@@ -7083,8 +6704,8 @@ export class StrategyService {
     private isImportantPurchase(name: ChampionKey): boolean {
         if (this.cloudPlan) return this.cloudPlan.buyPriority.includes(name) ||
             this.getTargetChampions().some(unit => unit.name === name && (unit.isCore || unit.starTarget === 3));
-        if (this.targetChampionNames.has(name)) return true;
-        return gameStateManager.getOwnedChampionNames().has(name);
+        return this.getTargetChampions().some(unit => unit.name === name) ||
+            gameStateManager.getBoardUnitsWithLocation().some(unit => unit.tftUnit.displayName === name);
     }
 
     private async releasePendingPurchase(canContinue: () => boolean, reason: string): Promise<void> {
@@ -7106,8 +6727,9 @@ export class StrategyService {
         if (!pending) return;
 
         const current = gameStateManager.getShopUnits()[pending.slot];
-        if (!current || current.displayName !== pending.champion || this.hasThreeStarCopy(pending.champion)) {
-            await this.releasePendingPurchase(canContinue, '商店已变化或已有三星');
+        if (!current || current.displayName !== pending.champion || this.hasReachedStarTarget(pending.champion as ChampionKey) ||
+            !this.isImportantPurchase(pending.champion as ChampionKey)) {
+            await this.releasePendingPurchase(canContinue, '商店已变化、已达星级目标或不再需要');
             return;
         }
 
@@ -7140,7 +6762,7 @@ export class StrategyService {
         allowWorkers: boolean = true,
         canContinue = this.canActInPlanning,
     ): Promise<BuyResult> {
-        if (!canContinue()) return BuyResult.NOTHING_TO_BUY;
+        if (!canContinue() || this.unitPositionsDirty) return BuyResult.NOTHING_TO_BUY;
         if (gameStateManager.getKnownGold() === null) {
             logger.debug(`[StrategyService] 跳过${logPrefix}: 金币未确认`);
             return BuyResult.NOTHING_TO_BUY;
@@ -7169,7 +6791,7 @@ export class StrategyService {
         let benchFull = false;
 
         while (buyIndices.length > 0) {
-            if (!canContinue() || (this.cloudPlan && this.canActInPlanning() && this.planningTimeLeft() < 2_000)) break;
+            if (!canContinue() || this.unitPositionsDirty || (this.canActInPlanning() && this.planningTimeLeft() < 2_000)) break;
             const gold = gameStateManager.getKnownGold();
             if (gold === null) break;
             const currentShop = gameStateManager.getShopUnits();
@@ -7189,10 +6811,13 @@ export class StrategyService {
             // 满席没有安全腾位时仍试后续能直接合星的牌，不能被暂存或低优先级目标挡住。
             if (benchFull && gameStateManager.getEmptyBenchSlotCount() === 0 && !gameStateManager.canUpgradeAfterBuy(championName)) continue;
             const isTarget = targetChampions.has(championName);
+            if (this.hasReachedStarTarget(championName)) continue;
+            if (!this.analyzePurchaseDecision(currentShop.map((entry, slot) => slot === index ? entry : null),
+                gameStateManager.getOwnedChampionNames(), targetChampions, allowWorkers).includes(index)) continue;
 
             logger.info(
                 `[StrategyService] ${logPrefix}: ${championName} (￥${unit.price})，` +
-                `原因: ${this.getBuyReason(unit, ownedChampions, targetChampions)}`
+                `原因: ${this.getBuyReason(unit, targetChampions)}`
             );
 
             // 尝试购买
@@ -7200,9 +6825,11 @@ export class StrategyService {
 
             if (result === SingleBuyResult.SUCCESS) {
                 hasBought = true;
-                ownedChampions.add(championName);
                 if (this.pendingPurchase?.slot === index && this.pendingPurchase.champion === championName) {
                     await this.releasePendingPurchase(canContinue, '已按本回合优先级买入');
+                }
+                if (!this.unitPositionsDirty && this.canActInPlanning() && gameStateManager.getAvailableBoardSlots() > 0) {
+                    await this.optimizeBoard(targetChampions, false);
                 }
             } else if (result === SingleBuyResult.BENCH_FULL) {
                 // 没有空位时，只有后续可以合星的牌仍值得尝试。
@@ -7211,9 +6838,10 @@ export class StrategyService {
                     logger.warn(`[StrategyService] 备战席已满，无法购买目标棋子 ${championName}`);
                 }
                 if (!this.cloudPlan) break;
-            } else if (isTarget) {
-                // 其他原因导致目标棋子购买失败
-                logger.warn(`[StrategyService] 目标棋子 ${championName} 购买失败`);
+            } else if (result === SingleBuyResult.UNCONFIRMED) {
+                break; // 不盲点后续商店槽位，也不把尚不明确的结果写为失败
+            } else if (isTarget && result === SingleBuyResult.FAILED) {
+                logger.debug(`[StrategyService] 目标棋子 ${championName} 未买入`);
             }
         }
 
@@ -7253,15 +6881,6 @@ export class StrategyService {
     }
 
     /**
-     * 从屏幕重新识别并更新备战席状态
-     * @description 卖棋子后调用，重新识别备战席棋子并更新到 GameStateManager
-     */
-    private async updateBenchStateFromScreen(): Promise<void> {
-        const benchUnits = await tftOperator.getBenchInfo();
-        gameStateManager.updateBenchUnits(benchUnits);
-    }
-
-    /**
      * 重置策略服务状态
      * @description 在游戏结束或停止时调用，清理所有状态
      *              会同时取消订阅事件并重置 GameStateManager
@@ -7290,6 +6909,8 @@ export class StrategyService {
         this.cloudHud = null;
         this.lastConfirmedLevel = null;
         this.goldReference = null;
+        this.unitPositionsDirty = false;
+        this.stuckLoot = [];
         this.lastConfirmedHealth = null;
         this.cloudLineupChangedAt = '';
         this.allowCloudSurrender = false;

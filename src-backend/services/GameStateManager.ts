@@ -11,7 +11,7 @@
  * - 支持游戏结束后重置，准备下一局
  */
 
-import { BenchUnit, BoardUnit, IdentifiedEquip, BoardLocation, BenchLocation } from "../TftOperator";
+import type { BenchUnit, BoardUnit, IdentifiedEquip, BoardLocation, BenchLocation } from "../TftOperator";
 import { logger } from "../utils/Logger";
 import { TFTUnit, GameStageType, fightBoardSlotPoint, ChampionKey, TFTEquip } from "../TFTProtocol";
 // 通过统一的赛季管理接口拿当前赛季的装备字典，
@@ -55,6 +55,68 @@ export interface GameStateSnapshot {
     gold: number | null;
     /** 快照时间戳 */
     timestamp: number;
+}
+
+/**
+ * 槽位状态来源
+ * @description observed=本帧识别；action=我方操作确认；inferred=上一帧身份延续
+ */
+export type SlotSource = "observed" | "action" | "inferred";
+
+/** 单个槽位的来源、可信度和新鲜度 */
+export interface SlotMeta {
+    /** 数据来源 */
+    source: SlotSource;
+    /** 0-1；动作确认为 1，详情识别约 0.9，历史延续会降权 */
+    confidence: number;
+    /** 最近一次写入时间 */
+    updatedAt: number;
+    /** 是否在最近一次全量观测中识别到身份 */
+    observedInLastScan: boolean;
+    /** 身份是上一帧延续、本帧没有重新识别 */
+    stale: boolean;
+    /** 写入时的状态版本 */
+    version: number;
+}
+
+/** 棋盘 / 备战席的状态健康度 */
+export interface SlotHealth {
+    /** 已确认身份（本帧识别或我方动作） */
+    identified: number;
+    /** 身份来自历史延续、本帧未重新识别 */
+    stale: number;
+    /** 有棋子但身份未知 */
+    unidentified: number;
+    /** 真正空位 */
+    empty: number;
+}
+
+/** 状态模型健康度，用于判断 AI 是否能信任当前阵面 */
+export interface StateHealth {
+    version: number;
+    lastObservedAt: number | null;
+    board: SlotHealth;
+    bench: SlotHealth;
+    /** 最近一次观测中身份冲突的次数 */
+    conflicts: number;
+    /** 没有 stale 槽位、没有未解决冲突时为 true */
+    reliable: boolean;
+}
+
+/** 观测融合选项 */
+export interface ObserveOptions {
+    /** 观测时间，默认 Date.now() */
+    observedAt?: number;
+    /** 观测置信度，默认 0.9 */
+    confidence?: number;
+    /** 来源，默认 observed */
+    source?: SlotSource;
+    /**
+     * 权威观测：直接采用本帧身份，跳过"连续两帧确认"和动作保护期。
+     * 只用于完整重放/新局初始化等明确知道旧状态已失效的场景；
+     * 运行时逐帧观测不要打开。
+     */
+    authoritative?: boolean;
 }
 
 /**
@@ -119,10 +181,36 @@ export class GameStateManager {
         '群英冠冕',        // Crown of Champions（旧赛季）
     ]);
 
+    /** 操作完成后的一小段时间内，扫描结果可能还没反映动作，暂不覆盖动作确认的身份 */
+    private static readonly ACTION_SETTLE_MS = 1_200;
+
+    /** 低于这个置信度的槽位不参与破坏性操作 */
+    private static readonly TRUST_CONFIDENCE = 0.6;
+
     // ========== 游戏状态快照 ==========
 
     /** 当前阶段的游戏状态快照 */
     private snapshot: GameStateSnapshot | null = null;
+
+    // ========== 权威状态模型（模拟棋盘）元数据 ==========
+
+    /** 状态版本：任何会影响计划的模型变化都会递增 */
+    private stateVersion = 0;
+
+    /** 最近一次全量观测时间 */
+    private lastObservedAt: number | null = null;
+
+    /** 最近一次观测中的身份冲突数 */
+    private lastConflictCount = 0;
+
+    /** 棋盘槽位的来源 / 可信度 / 新鲜度 */
+    private boardMeta = new Map<BoardLocation, SlotMeta>();
+
+    /** 备战席槽位的来源 / 可信度 / 新鲜度 */
+    private benchMeta = new Map<BenchLocation, SlotMeta>();
+
+    /** 连续两帧都读到的新身份才替换旧身份，避免单帧误识别改掉模型 */
+    private identityCandidates = new Map<string, string>();
 
     // ========== 游戏进程状态 ==========
 
@@ -164,35 +252,51 @@ export class GameStateManager {
 
     /**
      * 更新游戏状态快照
-     * @description 由 StrategyService 调用 TftOperator 采集数据后，通过此方法更新快照
-     *              GameStateManager 本身不负责数据采集，只负责存储
+     * @deprecated 使用 observe()。保留此方法是为了兼容旧调用点；
+     *             它现在会把新观测融合进权威状态模型，而不是整份覆盖。
      * @param data 快照数据（不含 timestamp，会自动添加）
      */
     public updateSnapshot(data: Omit<GameStateSnapshot, 'timestamp'>): void {
-        // 更新人口等级（独立追踪）
-        if (data.level !== this.currentLevel) {
-            logger.info(`[GameStateManager] 人口变化: ${this.currentLevel} -> ${data.level}`);
-            this.currentLevel = data.level;
+        // 旧接口代表"整份重放"，直接采用本帧身份；运行时观测请用 observe()。
+        this.observe(data, {authoritative: true});
+    }
+
+    /**
+     * 融合一次新的观测（模拟棋盘的唯一"观测写入口"）
+     * @description
+     * - 已识别棋子：以本帧观测为准，星级单调不降；
+     * - 有棋子但本帧没认出身份：保留上一帧身份并标 stale，而不是把棋子丢掉；
+     * - 我方动作刚完成时，短暂保留动作确认的身份，避免扫描早于 UI 刷新；
+     * - 身份与本帧观测冲突时显式计数，供 AI 和执行层判断是否还能信任。
+     */
+    public observe(data: Omit<GameStateSnapshot, 'timestamp'>, options: ObserveOptions = {}): void {
+        const observedAt = options.observedAt ?? Date.now();
+        const confidence = Math.max(0, Math.min(1, options.confidence ?? 0.9));
+        const previous = this.snapshot;
+        const authoritative = options.authoritative === true;
+        const {snapshot, conflicts} = this.reconcileSnapshot(previous, data, observedAt, confidence, authoritative);
+        this.snapshot = snapshot;
+        this.lastObservedAt = observedAt;
+        this.lastConflictCount = conflicts;
+        this.bumpVersion();
+
+        if (snapshot.level !== this.currentLevel) {
+            logger.info(`[GameStateManager] 人口变化: ${this.currentLevel} -> ${snapshot.level}`);
+            this.currentLevel = snapshot.level;
         }
 
-        // 构建完整快照（添加时间戳）
-        this.snapshot = {
-            ...data,
-            timestamp: Date.now(),
-        };
-
-        // 统计日志
-        const benchCount = data.benchUnits.filter(u => u !== null).length;
-        const benchOccupied = new Set([...data.benchOccupiedSlots ?? [],
-            ...data.benchUnits.flatMap(unit => unit ? [unit.location] : [])]).size;
-        const boardCount = data.boardUnits.filter(u => u !== null).length;
+        const benchCount = snapshot.benchUnits.filter(u => u !== null).length;
+        const benchOccupied = this.countOccupiedSlots(snapshot.benchUnits, snapshot.benchOccupiedSlots ?? []);
+        const boardCount = snapshot.boardUnits.filter(u => u !== null).length;
         const occupiedCount = this.getBoardUnitCount();
-        const shopCount = data.shopUnits.filter(u => u !== null).length;
+        const shopCount = snapshot.shopUnits.filter(u => u !== null).length;
+        const health = this.getStateHealth();
 
         logger.info(
-            `[GameStateManager] 快照更新完成: ` +
+            `[GameStateManager] 快照融合完成: ` +
             `备战席 ${benchOccupied}/9 (识别 ${benchCount}), 棋盘 ${occupiedCount}/28 (识别 ${boardCount}), 商店 ${shopCount}/5, ` +
-            `装备 ${data.equipments.length} 件, 等级 Lv.${data.level}, 金币 ${data.gold ?? '未知'}`
+            `装备 ${snapshot.equipments.length} 件, 等级 Lv.${snapshot.level}, 金币 ${snapshot.gold ?? '未知'}, ` +
+            `状态 v${health.version} (stale ${health.board.stale + health.bench.stale}, 冲突 ${conflicts})`
         );
         if (occupiedCount > boardCount) {
             logger.warn(`[GameStateManager] 棋盘有 ${occupiedCount - boardCount} 个棋子未识别出身份；人口按占位 ${occupiedCount} 计算`);
@@ -200,6 +304,358 @@ export class GameStateManager {
         if (benchOccupied > benchCount) {
             logger.warn(`[GameStateManager] 备战席有 ${benchOccupied - benchCount} 个棋子未识别出身份；空位按占位 ${benchOccupied} 计算`);
         }
+        if (conflicts > 0) {
+            logger.warn(`[GameStateManager] 本帧有 ${conflicts} 个槽位身份与上一帧不一致；动作保护期内保留旧身份，否则采用本帧识别`);
+        }
+    }
+
+    /**
+     * 把新观测融合到上一份快照里
+     * @returns 新快照和冲突数；不修改 this.snapshot，由调用方提交
+     */
+    private reconcileSnapshot(
+        previous: GameStateSnapshot | null,
+        data: Omit<GameStateSnapshot, 'timestamp'>,
+        observedAt: number,
+        confidence: number,
+        authoritative: boolean,
+    ): {snapshot: GameStateSnapshot; conflicts: number} {
+        const boardLocations = Object.keys(fightBoardSlotPoint) as BoardLocation[];
+        const benchLocations = Array.from({length: 9}, (_, index) => `SLOT_${index + 1}` as BenchLocation);
+        // 扫描失败时宁可保留旧阵面，也不要把整盘棋子清空。
+        const boardValid = data.boardUnits.length === boardLocations.length;
+        const benchValid = data.benchUnits.length === benchLocations.length;
+        if (!boardValid) logger.warn(`[GameStateManager] 棋盘观测长度异常 (${data.boardUnits.length}/28)，保留旧棋盘`);
+        if (!benchValid) logger.warn(`[GameStateManager] 备战席观测长度异常 (${data.benchUnits.length}/9)，保留旧备战席`);
+
+        const previousBoard = previous?.boardUnits ?? [];
+        const previousBench = previous?.benchUnits ?? [];
+        const observedBoardOccupied = new Set<BoardLocation>([
+            ...(boardValid ? data.boardOccupiedSlots ?? [] : []),
+            ...data.boardUnits.flatMap(unit => unit ? [unit.location] : []),
+        ]);
+        const observedBenchOccupied = new Set<BenchLocation>([
+            ...(benchValid ? data.benchOccupiedSlots ?? [] : []),
+            ...data.benchUnits.flatMap(unit => unit ? [unit.location] : []),
+        ]);
+
+        const boardUnits: (BoardUnit | null)[] = [];
+        const benchUnits: (BenchUnit | null)[] = [];
+        const boardMeta = new Map<BoardLocation, SlotMeta>();
+        const benchMeta = new Map<BenchLocation, SlotMeta>();
+        let conflicts = 0;
+
+        for (let index = 0; index < boardLocations.length; index++) {
+            const location = boardLocations[index];
+            if (!boardValid) {
+                boardUnits.push(previousBoard[index] ?? null);
+                const old = this.boardMeta.get(location);
+                if (old) boardMeta.set(location, this.staleMeta(old, observedAt));
+                continue;
+            }
+            const result = this.reconcileSlot(
+                data.boardUnits[index] ?? null, previousBoard[index] ?? null, this.boardMeta.get(location),
+                observedBoardOccupied.has(location), observedAt, confidence, authoritative,
+            );
+            boardUnits.push(result.unit);
+            boardMeta.set(location, result.meta);
+            if (result.conflict) conflicts++;
+        }
+        for (let index = 0; index < benchLocations.length; index++) {
+            const location = benchLocations[index];
+            if (!benchValid) {
+                benchUnits.push(previousBench[index] ?? null);
+                const old = this.benchMeta.get(location);
+                if (old) benchMeta.set(location, this.staleMeta(old, observedAt));
+                continue;
+            }
+            const result = this.reconcileSlot(
+                data.benchUnits[index] ?? null, previousBench[index] ?? null, this.benchMeta.get(location),
+                observedBenchOccupied.has(location), observedAt, confidence, authoritative,
+            );
+            benchUnits.push(result.unit);
+            benchMeta.set(location, result.meta);
+            if (result.conflict) conflicts++;
+        }
+
+        this.boardMeta = boardMeta;
+        this.benchMeta = benchMeta;
+
+        const boardOccupiedSlots = boardLocations.filter((location, index) =>
+            boardUnits[index] !== null || observedBoardOccupied.has(location));
+        const benchOccupiedSlots = benchLocations.filter((location, index) =>
+            benchUnits[index] !== null || observedBenchOccupied.has(location));
+
+        return {
+            snapshot: {
+                ...data,
+                boardUnits,
+                benchUnits,
+                boardOccupiedSlots,
+                benchOccupiedSlots,
+                timestamp: observedAt,
+            },
+            conflicts,
+        };
+    }
+
+    /**
+     * 单个槽位的观测融合
+     * @description
+     * - 同名同槽：采用本帧身份，星级单调不降；
+     * - 不同名：动作刚完成时先保留旧身份（扫描可能早于 UI）；否则同一新身份连续两帧才替换；
+     * - 有占位但没识别：保留旧身份并标 stale；
+     * - 识别为空：接受清空，除非动作刚完成且可能还没刷新。
+     */
+    private reconcileSlot<T extends { location: string; tftUnit: TFTUnit; starLevel: -1 | 1 | 2 | 3 | 4; equips: TFTEquip[] }>(
+        observed: T | null,
+        previous: T | null,
+        previousMeta: SlotMeta | undefined,
+        occupied: boolean,
+        observedAt: number,
+        confidence: number,
+        authoritative: boolean,
+    ): { unit: T | null; meta: SlotMeta; conflict: boolean } {
+        const fresh = (stale = false, value = confidence, observedInLastScan = true): SlotMeta => ({
+            source: stale ? "inferred" : "observed",
+            confidence: value,
+            updatedAt: observedAt,
+            observedInLastScan,
+            stale,
+            version: this.stateVersion + 1,
+        });
+
+        if (observed) {
+            const location = observed.location;
+            if (previous && previous.tftUnit.displayName === observed.tftUnit.displayName) {
+                this.identityCandidates.delete(location);
+                const starLevel = observed.starLevel === -1
+                    ? previous.starLevel
+                    : Math.max(previous.starLevel, observed.starLevel) as -1 | 1 | 2 | 3 | 4;
+                return {unit: {...observed, starLevel}, meta: fresh(), conflict: false};
+            }
+            if (previous) {
+                if (authoritative) {
+                    this.identityCandidates.delete(location);
+                    return {unit: observed, meta: fresh(), conflict: false};
+                }
+                const settling = previousMeta?.source === "action" &&
+                    observedAt - previousMeta.updatedAt < GameStateManager.ACTION_SETTLE_MS;
+                if (settling) {
+                    // 动作刚完成：扫描可能读到了旧棋或换位中间态，先保留动作身份。
+                    this.identityCandidates.set(location, observed.tftUnit.displayName);
+                    return {unit: previous, meta: fresh(true, Math.min(confidence, 0.5), false), conflict: true};
+                }
+                // 非动作变化：同一新身份连续观测两次才替换，单帧误识别只标记 stale。
+                const candidate = this.identityCandidates.get(location);
+                if (candidate === observed.tftUnit.displayName) {
+                    this.identityCandidates.delete(location);
+                    return {unit: observed, meta: fresh(), conflict: false};
+                }
+                this.identityCandidates.set(location, observed.tftUnit.displayName);
+                return {unit: previous, meta: fresh(true, Math.min(confidence, 0.5), false), conflict: true};
+            }
+            this.identityCandidates.delete(location);
+            return {unit: observed, meta: fresh(), conflict: false};
+        }
+
+        if (occupied) {
+            if (previous) {
+                this.identityCandidates.delete(previous.location);
+                // 关键：有棋子但没认出身份时保留旧身份，交给 stale 标记表达不确定性。
+                return {
+                    unit: previous,
+                    meta: fresh(true, Math.min(previousMeta?.confidence ?? confidence, 0.6), false),
+                    conflict: false,
+                };
+            }
+            return {unit: null, meta: fresh(false, 0.3, false), conflict: false};
+        }
+
+        if (previous && !authoritative && previousMeta?.source === "action" &&
+            observedAt - previousMeta.updatedAt < GameStateManager.ACTION_SETTLE_MS) {
+            return {
+                unit: previous,
+                meta: fresh(true, Math.min(previousMeta.confidence, 0.5), false),
+                conflict: true,
+            };
+        }
+        if (previous) this.identityCandidates.delete(previous.location);
+        return {unit: null, meta: fresh(false, confidence, true), conflict: false};
+    }
+
+    /** 保留旧身份但降权为待验证（扫描失败时使用） */
+    private staleMeta(meta: SlotMeta, observedAt: number): SlotMeta {
+        return {
+            ...meta,
+            confidence: Math.min(meta.confidence, 0.5),
+            updatedAt: observedAt,
+            observedInLastScan: false,
+            stale: true,
+            version: this.stateVersion + 1,
+        };
+    }
+
+    /** 统计已识别、stale、未识别和空槽位 */
+    private describeSlotHealth<T extends { location: string }>(
+        units: (T | null)[],
+        locations: string[],
+        meta: Map<string, SlotMeta>,
+        occupiedSlots: readonly string[],
+    ): SlotHealth {
+        const byLocation = new Map<string, T>();
+        for (const unit of units) if (unit) byLocation.set(unit.location, unit);
+        const occupied = new Set<string>([...occupiedSlots, ...byLocation.keys()]);
+        const health: SlotHealth = {identified: 0, stale: 0, unidentified: 0, empty: 0};
+        for (const location of locations) {
+            const unit = byLocation.get(location);
+            const slot = meta.get(location);
+            if (!occupied.has(location)) {
+                health.empty++;
+                continue;
+            }
+            if (slot?.stale) health.stale++;
+            const identified = !!unit && (!slot || (!slot.stale && (slot.source === "action" || slot.observedInLastScan)));
+            if (identified) health.identified++;
+            else health.unidentified++;
+        }
+        return health;
+    }
+
+    private countOccupiedSlots(units: ({location: string} | null)[], occupiedSlots: readonly string[]): number {
+        return new Set<string>([
+            ...occupiedSlots,
+            ...units.flatMap(unit => unit ? [unit.location] : []),
+        ]).size;
+    }
+
+    // ============================================================================
+    // 状态模型查询 / 版本 / 健康度
+    // ============================================================================
+
+    /** 获取当前状态版本；每次观测或动作确认都会递增 */
+    public getStateVersion(): number {
+        return this.stateVersion;
+    }
+
+    /** 获取状态健康度；云端和本地执行层据此判断能否信任当前阵面 */
+    public getStateHealth(): StateHealth {
+        const boardLocations = Object.keys(fightBoardSlotPoint);
+        const benchLocations = Array.from({length: 9}, (_, index) => `SLOT_${index + 1}`);
+        const board = this.describeSlotHealth(
+            this.getBoardUnits(), boardLocations, this.boardMeta as unknown as Map<string, SlotMeta>,
+            this.snapshot?.boardOccupiedSlots ?? [],
+        );
+        const bench = this.describeSlotHealth(
+            this.getBenchUnits(), benchLocations, this.benchMeta as unknown as Map<string, SlotMeta>,
+            this.snapshot?.benchOccupiedSlots ?? [],
+        );
+        return {
+            version: this.stateVersion,
+            lastObservedAt: this.lastObservedAt,
+            board,
+            bench,
+            conflicts: this.lastConflictCount,
+            reliable: this.snapshot !== null && board.stale === 0 && bench.stale === 0 && this.lastConflictCount === 0,
+        };
+    }
+
+    /** 获取槽位元数据 */
+    public getSlotMeta(location: BoardLocation | BenchLocation): SlotMeta | null {
+        return (this.isBoardLocation(location) ? this.boardMeta.get(location) : this.benchMeta.get(location)) ?? null;
+    }
+
+    /** 槽位身份是否来自历史延续、本帧没重新识别 */
+    public isSlotStale(location: BoardLocation | BenchLocation): boolean {
+        return this.getSlotMeta(location)?.stale === true;
+    }
+
+    /** 槽位是否可以用于破坏性 / 依赖身份的操作 */
+    public isSlotVerified(location: BoardLocation | BenchLocation): boolean {
+        if (!this.getUnitAtLocation(location)) return false;
+        const meta = this.getSlotMeta(location);
+        if (!meta) return false;
+        return !meta.stale && meta.confidence >= GameStateManager.TRUST_CONFIDENCE &&
+            (meta.source === "action" || meta.observedInLastScan);
+    }
+
+    /** 本帧是否真正识别到这个槽位的身份（动作确认也算已知） */
+    public isSlotObservedIdentified(location: BoardLocation | BenchLocation): boolean {
+        const meta = this.getSlotMeta(location);
+        return !!meta && !meta.stale && (meta.source === "action" || meta.observedInLastScan);
+    }
+
+    /** 把整个阵面标记为待验证；未确认操作或延迟重扫时使用 */
+    public markModelStale(reason: string): void {
+        const now = Date.now();
+        for (const meta of [...this.boardMeta.values(), ...this.benchMeta.values()]) {
+            meta.stale = true;
+            meta.confidence = Math.min(meta.confidence, 0.5);
+            meta.updatedAt = now;
+        }
+        this.bumpVersion();
+        logger.warn(`[GameStateManager] 阵面状态标记为待验证 (${reason})，后续操作需重新扫描`);
+    }
+
+    /** 把指定槽位标记为待验证 */
+    public markSlotsStale(locations: Iterable<BoardLocation | BenchLocation>, reason: string): void {
+        const now = Date.now();
+        let count = 0;
+        for (const location of locations) {
+            const meta = this.getSlotMeta(location);
+            if (!meta) continue;
+            meta.stale = true;
+            meta.confidence = Math.min(meta.confidence, 0.5);
+            meta.updatedAt = now;
+            count++;
+        }
+        if (count > 0) {
+            this.bumpVersion();
+            logger.warn(`[GameStateManager] ${count} 个槽位标记为待验证 (${reason})`);
+        }
+    }
+
+    private isBoardLocation(location: BoardLocation | BenchLocation): location is BoardLocation {
+        return location in fightBoardSlotPoint;
+    }
+
+    private getUnitAtLocation(location: BoardLocation | BenchLocation): BoardUnit | BenchUnit | null {
+        if (this.isBoardLocation(location)) {
+            const index = this.getBoardLocationIndex(location);
+            return index >= 0 ? this.snapshot?.boardUnits[index] ?? null : null;
+        }
+        const index = this.getBenchLocationIndex(location);
+        return index >= 0 ? this.snapshot?.benchUnits[index] ?? null : null;
+    }
+
+    private bumpVersion(): void {
+        this.stateVersion++;
+    }
+
+    /** 动作确认后写入槽位元数据 */
+    private markSlotAction(location: BoardLocation | BenchLocation): void {
+        this.writeSlotMeta(location, {
+            source: "action", confidence: 1, updatedAt: Date.now(),
+            observedInLastScan: false, stale: false, version: this.stateVersion + 1,
+        });
+    }
+
+    /** 详情面板等单槽位识别后写入元数据 */
+    private markSlotObserved(location: BoardLocation | BenchLocation, confidence = 0.9): void {
+        this.writeSlotMeta(location, {
+            source: "observed", confidence, updatedAt: Date.now(),
+            observedInLastScan: true, stale: false, version: this.stateVersion + 1,
+        });
+    }
+
+    private clearSlotMeta(location: BoardLocation | BenchLocation): void {
+        if (this.isBoardLocation(location)) this.boardMeta.delete(location);
+        else this.benchMeta.delete(location);
+    }
+
+    private writeSlotMeta(location: BoardLocation | BenchLocation, meta: SlotMeta): void {
+        if (this.isBoardLocation(location)) this.boardMeta.set(location, meta);
+        else this.benchMeta.set(location, meta);
     }
 
     /**
@@ -265,6 +721,12 @@ export class GameStateManager {
      */
     public clearSnapshot(): void {
         this.snapshot = null;
+        this.boardMeta.clear();
+        this.benchMeta.clear();
+        this.identityCandidates.clear();
+        this.lastObservedAt = null;
+        this.lastConflictCount = 0;
+        this.bumpVersion();
         logger.debug("[GameStateManager] 快照已清除");
     }
 
@@ -316,6 +778,7 @@ export class GameStateManager {
     public updatePlayerStatus(hp: number | null, rank: number | null): void {
         if (hp !== this.selfHp || rank !== this.selfRank) {
             logger.info(`[GameStateManager] 玩家状态更新: HP ${hp ?? '未知'}, 排名 ${rank ?? '未知'}`);
+            this.bumpVersion();
         }
         this.selfHp = hp;
         this.selfRank = rank;
@@ -518,7 +981,10 @@ export class GameStateManager {
 
         const oldUnit = this.snapshot.benchUnits[index];
         this.snapshot.benchUnits[index] = null;
-        this.setBenchOccupied(`SLOT_${index + 1}` as BenchLocation, false);
+        const location = `SLOT_${index + 1}` as BenchLocation;
+        this.setBenchOccupied(location, false);
+        this.clearSlotMeta(location);
+        this.bumpVersion();
 
         logger.debug(
             `[GameStateManager] 备战席槽位 ${index} 已清空` +
@@ -545,6 +1011,8 @@ export class GameStateManager {
 
         this.snapshot.benchUnits[index] = unit;
         this.setBenchOccupied(unit.location, true);
+        this.markSlotAction(unit.location);
+        this.bumpVersion();
 
         logger.debug(
             `[GameStateManager] 备战席槽位 ${index} 已放置: ` +
@@ -572,6 +1040,8 @@ export class GameStateManager {
 
         const oldStarLevel = unit.starLevel;
         unit.starLevel = newStarLevel;
+        this.markSlotAction(unit.location);
+        this.bumpVersion();
 
         logger.debug(
             `[GameStateManager] 备战席槽位 ${index} 星级更新: ` +
@@ -599,6 +1069,8 @@ export class GameStateManager {
 
         const oldStarLevel = unit.starLevel;
         unit.starLevel = newStarLevel;
+        this.markSlotAction(unit.location);
+        this.bumpVersion();
 
         logger.debug(
             `[GameStateManager] 棋盘槽位 ${index} 星级更新: ` +
@@ -625,6 +1097,8 @@ export class GameStateManager {
 
         this.snapshot.boardUnits[index] = unit;
         this.setBoardOccupied(unit.location, true);
+        this.markSlotAction(unit.location);
+        this.bumpVersion();
 
         logger.debug(
             `[GameStateManager] 棋盘槽位 ${index} 已放置: ` +
@@ -651,7 +1125,11 @@ export class GameStateManager {
         const oldUnit = this.snapshot.boardUnits[index];
         this.snapshot.boardUnits[index] = null;
         const location = (Object.keys(fightBoardSlotPoint) as BoardLocation[])[index];
-        if (location) this.setBoardOccupied(location, false);
+        if (location) {
+            this.setBoardOccupied(location, false);
+            this.clearSlotMeta(location);
+        }
+        this.bumpVersion();
 
         logger.debug(
             `[GameStateManager] 棋盘槽位 ${index} 已清空` +
@@ -690,7 +1168,12 @@ export class GameStateManager {
      */
     public updateBenchOccupiedSlots(slots: BenchLocation[]): void {
         if (!this.snapshot) return;
+        const next = new Set(slots);
+        for (const location of [...this.benchMeta.keys()]) {
+            if (!next.has(location)) this.benchMeta.delete(location);
+        }
         this.snapshot.benchOccupiedSlots = [...slots];
+        this.bumpVersion();
         logger.debug(`[GameStateManager] 备战席占位更新: ${slots.join(', ') || '无'}`);
     }
 
@@ -705,6 +1188,8 @@ export class GameStateManager {
         const unit = this.snapshot.boardUnits[index];
         if (!unit) return;
         unit.equips = equips;
+        this.markSlotObserved(boardLocation);
+        this.bumpVersion();
         logger.debug(
             `[GameStateManager] 棋盘 ${boardLocation} 装备同步: ` +
             `${equips.map(e => e.name).join('、') || '无'}`
@@ -723,6 +1208,8 @@ export class GameStateManager {
         const before = unit.equips.length;
         unit.equips = unit.equips.filter(equip => equip.name !== equipName);
         if (unit.equips.length !== before) {
+            this.markSlotAction(boardLocation);
+            this.bumpVersion();
             logger.debug(`[GameStateManager] 棋盘 ${boardLocation} 移除装备: ${equipName}`);
         }
     }
@@ -777,6 +1264,8 @@ export class GameStateManager {
             );
         }
         unit.equips.push(fullEquip);
+        this.markSlotAction(boardLocation);
+        this.bumpVersion();
 
         logger.debug(
             `[GameStateManager] 棋子 ${unit.tftUnit.displayName} 装备添加: ${equipName} ` +
@@ -797,6 +1286,7 @@ export class GameStateManager {
         }
 
         this.snapshot.shopUnits = shopUnits;
+        this.bumpVersion();
 
         const shopCount = shopUnits.filter(u => u !== null).length;
         logger.debug(`[GameStateManager] 商店已更新: ${shopCount}/5 个棋子`);
@@ -820,6 +1310,7 @@ export class GameStateManager {
 
         const oldUnit = this.snapshot.shopUnits[index];
         this.snapshot.shopUnits[index] = null;
+        this.bumpVersion();
 
         logger.debug(
             `[GameStateManager] 商店槽位 ${index} 已清空` +
@@ -842,6 +1333,7 @@ export class GameStateManager {
         }
 
         const removed = this.snapshot.equipments.splice(index, 1);
+        this.bumpVersion();
         logger.debug(
             `[GameStateManager] 移除装备: ${removed[0]?.name} (索引 ${index})，` +
             `剩余 ${this.snapshot.equipments.length} 件 (后续装备已自动前移)`
@@ -865,6 +1357,7 @@ export class GameStateManager {
         }
 
         this.snapshot.equipments = equipments;
+        this.bumpVersion();
         logger.debug(`[GameStateManager] 装备已更新: ${equipments.length} 件`);
     }
 
@@ -881,7 +1374,14 @@ export class GameStateManager {
         }
 
         this.snapshot.benchUnits = benchUnits;
-        
+        for (let index = 0; index < benchUnits.length; index++) {
+            const unit = benchUnits[index];
+            const location = `SLOT_${index + 1}` as BenchLocation;
+            if (unit) this.markSlotObserved(unit.location);
+            else this.benchMeta.delete(location);
+        }
+        this.bumpVersion();
+
         // 统计非空槽位数量
         const occupiedCount = benchUnits.filter(u => u !== null).length;
         logger.debug(`[GameStateManager] 备战席已更新: ${occupiedCount}/9 个槽位有棋子`);
@@ -908,6 +1408,7 @@ export class GameStateManager {
         this.snapshot.level = levelInfo.level;
         this.snapshot.currentXp = levelInfo.currentXp;
         this.snapshot.totalXp = levelInfo.totalXp;
+        this.bumpVersion();
 
         logger.debug(
             `[GameStateManager] 等级信息更新: Lv.${levelInfo.level} (${levelInfo.currentXp}/${levelInfo.totalXp})`
@@ -928,6 +1429,7 @@ export class GameStateManager {
         const oldGold = this.snapshot.gold;
         if (oldGold === null) return;
         this.snapshot.gold = Math.max(0, oldGold - amount);
+        this.bumpVersion();
 
         logger.debug(`[GameStateManager] 金币扣减: ${oldGold} - ${amount} = ${this.snapshot.gold}`);
     }
@@ -951,6 +1453,7 @@ export class GameStateManager {
 
         const oldGold = this.snapshot.gold;
         this.snapshot.gold = gold;
+        if (oldGold !== gold) this.bumpVersion();
 
         if (oldGold !== gold) {
             logger.debug(`[GameStateManager] 金币更新: ${oldGold ?? '未知'} → ${gold ?? '未知'}`);
@@ -1030,6 +1533,24 @@ export class GameStateManager {
         // 取并集而不是两者较大值：同一帧可能既有身份未知的占位，也有血条漏检的已知单位。
         for (const unit of this.getBoardUnits()) if (unit) occupied.add(unit.location);
         return occupied.size;
+    }
+
+    /** 备战席占位包括未识别身份的棋子；已知无血条的道具也不能当空位。 */
+    public getBenchOccupiedSlots(): Set<BenchLocation> {
+        return new Set([
+            ...this.snapshot?.benchOccupiedSlots ?? [],
+            ...this.getBenchUnits().flatMap(unit => unit ? [unit.location] : []),
+        ]);
+    }
+
+    /**
+     * 提交一次阵面重扫结果
+     * @description 走观测融合，而不是整份覆盖：未识别槽位会保留旧身份并标 stale，
+     *              避免买牌/合星后的重扫把已知棋子清空。
+     */
+    public replaceUnitPositions(data: Pick<GameStateSnapshot, 'benchUnits' | 'boardUnits' | 'benchOccupiedSlots' | 'boardOccupiedSlots'>): void {
+        if (!this.snapshot) return;
+        this.observe({...this.snapshot, ...data});
     }
 
     /** 获取棋盘实际占位槽位；没有占位快照时返回 null */
@@ -1218,8 +1739,14 @@ export class GameStateManager {
      * @description 在游戏结束或停止时调用，清理所有状态，准备下一局
      */
     public reset(): void {
-        // 清除快照
+        // 清除快照和状态模型
         this.snapshot = null;
+        this.boardMeta.clear();
+        this.benchMeta.clear();
+        this.identityCandidates.clear();
+        this.stateVersion = 0;
+        this.lastObservedAt = null;
+        this.lastConflictCount = 0;
 
         // 重置等级
         this.currentLevel = 1;
@@ -1305,9 +1832,12 @@ export class GameStateManager {
         // 更新棋盘槽位
         this.snapshot.boardUnits[boardIndex] = boardUnit;
         this.setBoardOccupied(boardLocation, true);
+        this.markSlotAction(boardLocation);
         // 清空备战席槽位
         this.snapshot.benchUnits[benchIndex] = null;
         this.setBenchOccupied(benchLocation, false);
+        this.clearSlotMeta(benchLocation);
+        this.bumpVersion();
 
         logger.debug(
             `[GameStateManager] 棋子移动: ${benchLocation} -> ${boardLocation} ` +
@@ -1350,9 +1880,12 @@ export class GameStateManager {
         // 更新备战席槽位
         this.snapshot.benchUnits[benchIndex] = benchUnit;
         this.setBenchOccupied(benchUnit.location, true);
+        this.markSlotAction(benchUnit.location);
         // 清空棋盘槽位
         this.snapshot.boardUnits[boardIndex] = null;
         this.setBoardOccupied(boardLocation, false);
+        this.clearSlotMeta(boardLocation);
+        this.bumpVersion();
 
         logger.debug(
             `[GameStateManager] 棋子移回: ${boardLocation} -> SLOT_${benchIndex + 1} ` +
@@ -1392,9 +1925,12 @@ export class GameStateManager {
         // 移动到目标位置
         this.snapshot.boardUnits[toIndex] = unit;
         this.setBoardOccupied(toLocation, true);
+        this.markSlotAction(toLocation);
         // 清空原位置
         this.snapshot.boardUnits[fromIndex] = null;
         this.setBoardOccupied(fromLocation, false);
+        this.clearSlotMeta(fromLocation);
+        this.bumpVersion();
 
         logger.debug(
             `[GameStateManager] 棋盘内移动: ${fromLocation} -> ${toLocation} ` +

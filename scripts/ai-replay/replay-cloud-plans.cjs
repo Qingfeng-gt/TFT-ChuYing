@@ -72,11 +72,23 @@ function parseArgs(args) {
 }
 
 function fileList(explicit) {
-    if (explicit.length) return explicit.map(file => path.resolve(file));
+    const matchFile = directory => path.join(directory, 'match.log');
+    if (explicit.length) return explicit.map(name => {
+        const resolved = path.resolve(name);
+        return fs.statSync(resolved, {throwIfNoEntry: false})?.isDirectory() ? matchFile(resolved) : resolved;
+    });
     if (!process.env.APPDATA) return [];
     const directory = path.join(process.env.APPDATA, 'tft-chuying', 'game-logs');
-    return fs.existsSync(directory) ? fs.readdirSync(directory).filter(name => /^game-.*\.log$/.test(name))
-        .sort().slice(-2).map(name => path.join(directory, name)) : [];
+    return fs.existsSync(directory) ? fs.readdirSync(directory, {withFileTypes: true})
+        .filter(entry => /^game-/.test(entry.name))
+        .flatMap(entry => {
+            const resolved = path.join(directory, entry.name);
+            if (entry.isFile() && entry.name.endsWith('.log')) return [{name: entry.name, file: resolved}];
+            if (entry.isDirectory() && fs.lstatSync(matchFile(resolved), {throwIfNoEntry: false})?.isFile()) {
+                return [{name: entry.name, file: matchFile(resolved)}];
+            }
+            return [];
+        }).sort((a, b) => b.name.localeCompare(a.name)).slice(0, 2).map(entry => entry.file) : [];
 }
 
 function timestamp(line) {
@@ -195,7 +207,9 @@ function readReplayFile(file) {
             const sameStage = stage?.round === round;
             const matchingSnapshot = sameStage && snapshot?.knownBoard === raw.board.length && snapshot.knownBench === raw.bench.length;
             const observation = observationFromLog(raw, sameStage ? stage : null, matchingSnapshot ? snapshot : null, at, selectedAugments);
-            row = {file: path.basename(file), round, at, observation, status: 'missing-log'};
+            const name = path.basename(file);
+            const label = name === 'match.log' ? `${path.basename(path.dirname(file))}/match.log` : name;
+            row = {file: label, round, at, observation, status: 'missing-log'};
             rows.push(row);
         } else if (row?.round === round) {
             if (kind === '计划记录') {

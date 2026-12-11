@@ -77,6 +77,7 @@ interface AppSettings {
     stopAfterGameHotkeyAccelerator: string,  //  "本局结束后停止"快捷键
     showOverlay: boolean,    //  对局中是否显示游戏浮窗（真人/人机信息）
     hideQueueTip: boolean,    //  开启挂机时不再提醒排队界面没有反应是正常的
+    debugGameScreenshotsEnabled: boolean,  // 自动保存对局异常截图，需开启调试页面
     showDebugPage: boolean,  //  是否显示调试页面
     debugScreenshotHotkeyEnabled: boolean,  //  是否启用 TFT 窗口截图快捷键（仅开发版生效）
     window: {
@@ -134,6 +135,7 @@ class SettingsStore {
             stopAfterGameHotkeyAccelerator: 'F2',  //  默认快捷键是 F2
             showOverlay: true,              //  默认显示游戏浮窗
             hideQueueTip: false,         //  默认会提醒，用户点"不再显示"后设为 true
+            debugGameScreenshotsEnabled: false,
             showDebugPage: false,       //  默认隐藏调试页面
             debugScreenshotHotkeyEnabled: true,  //  默认启用截图快捷键（只在开发版注册）
             window: {

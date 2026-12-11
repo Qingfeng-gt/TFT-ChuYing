@@ -5,6 +5,8 @@ import {canPivotCloudLineup, isNormalCloudChampion} from './cloud-policy';
 /** 回合计划只表达意图；下发前后都由本地检查可行性。 */
 export const S19_SYSTEM_PROMPT = `你为 S19 云顶之弈生成本回合可执行的运营计划，目标是进前四。只使用输入证据；缺失或未识别意味着未知，不是空位、零金币或没选海克斯。
 
+状态可信度：board/bench 的单位可能带 verification。action=本回合本地操作确认；observed=本帧识别；stale=身份来自历史推断、本帧没有重新识别。stale 棋子只能作为参考，不能用来证明"没有某张牌"，也不能单独支撑卖牌、换人或给装备；occupancy 里的 unidentified 同样不是空位。stateHealth.reliable=false 时，优先做当前商店、经济和升级等低风险动作，不要围绕未验证棋子大幅变阵或给出精细站位。stateVersion 只用于本地校验，不要复制进输出。
+
 按优先级决策：
 1. 止血：survivalRisk.desperate=true 时优先提升这一轮阵面；用自然商店的升星、已拥有的成套棋子和可用装备。若还有搜买空间和时间，搜牌不保利息（rollGoldFloor=0）。濒死时只有能马上多上一个棋子、且金钱和时间仍足以补强才升级；升级回合不刷新。
 2. 即时战力：boardTraits 才是已上场羁绊；benchTraits/ownedTraits 只是潜力。先保带装主力、星级和已成型羁绊，再考虑增加前排或输出，不按最终阵容名单硬换。
@@ -352,6 +354,13 @@ export async function requestCloudPlan(settings: CloudSettings, apiKey: string, 
 
 export const CLOUD_CONNECTION_PROBE: CloudObservation = {
     round: '3-2', phase: 'planning', timeLeftMs: 25_000, gold: 34, level: 5, xp: {current: 8, total: 20}, streak: null,
+    stateVersion: 0,
+    stateHealth: {
+        version: 0,
+        board: {identified: 0, stale: 0, unidentified: 0, empty: 28},
+        bench: {identified: 0, stale: 0, unidentified: 0, empty: 9},
+        conflicts: 0, reliable: true,
+    },
     playerHp: 100, playerRank: 1,
     board: [], bench: [], shop: [], items: [], lineups: [], currentLineupId: null,
     boardTraits: [], benchTraits: [], ownedTraits: [], selectedAugments: [],

@@ -25,6 +25,7 @@
     "ai:replay:plans": "node scripts/ai-replay/replay-cloud-plans.cjs",
     "ai:test:cloud-policy": "node scripts/ai-replay/verify-cloud-policy.cjs",
     "ai:test:cloud-execution": "node scripts/ai-replay/verify-round-economy.cjs",
+    "ai:test:state": "node scripts/ai-replay/verify-state-model.mjs",
     "ai:benchmark": "node --experimental-transform-types scripts/ai-replay/benchmark-vision.mjs",
     "typecheck": "tsc --noEmit",
     "postinstall": "electron-builder install-app-deps",

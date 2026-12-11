@@ -40,6 +40,11 @@ export interface CloudUnit {
     position?: string;
     /** 备战席槽位（仅备战席单位），1-9 */
     benchSlot?: number;
+    /**
+     * 身份可信度来源：action=本回合我方操作确认；observed=本帧识别；
+     * stale=身份来自历史推断、本帧没有重新识别。stale 棋子不能作为卖牌/给装备的唯一依据。
+     */
+    verification?: 'action' | 'observed' | 'stale';
 }
 
 export interface CloudLineupStage {
@@ -178,9 +183,25 @@ export interface CloudSellTarget {
     benchSlot: number;
 }
 
+/**
+ * 本地权威状态模型的健康度
+ * @description reliable=false 表示存在历史推断或身份冲突；此时只应依据已确认棋子和当前商店做低风险决策。
+ */
+export interface CloudStateHealth {
+    version: number;
+    board: {identified: number; stale: number; unidentified: number; empty: number};
+    bench: {identified: number; stale: number; unidentified: number; empty: number};
+    conflicts: number;
+    reliable: boolean;
+}
+
 export interface CloudObservation {
     round: string;
     phase: 'planning' | 'augment';
+    /** 本地权威状态版本；云端原样返回会被本地校验 */
+    stateVersion?: number;
+    /** 当前状态模型健康度 */
+    stateHealth?: CloudStateHealth;
     /** 本回合剩余可操作时间的保守估算（毫秒）；未知为 null */
     timeLeftMs?: number | null;
     /** 倒计时来源：当前客户端尚无可靠 OCR 时明确标为 estimated */

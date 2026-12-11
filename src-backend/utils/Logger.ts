@@ -65,11 +65,14 @@ class Logger {
 
     /** 当前对局日志开始时间（用于页脚统计） */
     private gameLogStartedAt: number | null = null;
+    private gameDiagnostics: { count: number; lastAt: number; busy: boolean } | null = null;
 
     /** 每局日志目录名（放在 Electron userData 下） */
     private static readonly GAME_LOG_DIR_NAME = "game-logs";
 
-    /** 最多保留的每局日志文件数量，超出时删除最旧的 */
+    private static readonly MAX_GAME_SCREENSHOTS = 40;
+    private static readonly GAME_SCREENSHOT_INTERVAL_MS = 2_000;
+    /** 最多保留的对局档案数（包括旧版平铺日志） */
     private static readonly MAX_GAME_LOG_FILES = 50;
 
     /**
@@ -158,19 +161,17 @@ class Logger {
      * @description 写入的文件包含所有级别（debug/info/warn/error）的日志，
      *              不受界面“简略/详细”日志模式影响；文件写入失败不会影响正常挂机。
      */
-    public startGameLog(meta: Record<string, unknown> = {}): void {
+    public startGameLog(meta: Record<string, unknown> = {}, diagnostics = false): void {
         // 上一局没有正常关闭时，先收尾，避免文件句柄泄漏
         this.endGameLog();
 
         try {
             const dir = this.getGameLogDir();
             fs.mkdirSync(dir, {recursive: true});
-            this.cleanupOldGameLogs(dir);
-
             const now = new Date();
-            const fileName = `game-${this.formatDate(now)}_` +
-                `${this.formatClock(now).replace(/[:.]/g, "-")}.log`;
-            const filePath = path.join(dir, fileName);
+            const matchDir = fs.mkdtempSync(path.join(dir, `game-${this.fileTimestamp(now)}-`));
+            const filePath = path.join(matchDir, 'match.log');
+            this.cleanupOldGameLogs(dir, matchDir);
 
             const stream = fs.createWriteStream(filePath, {flags: "a", encoding: "utf8"});
             stream.on("error", error => {
@@ -182,6 +183,7 @@ class Logger {
             this.gameLogStream = stream;
             this.gameLogFilePath = filePath;
             this.gameLogStartedAt = now.getTime();
+            this.gameDiagnostics = diagnostics ? {count: 0, lastAt: -Infinity, busy: false} : null;
 
             const version = (() => {
                 try { return app.getVersion(); } catch { return "unknown"; }
@@ -199,6 +201,39 @@ class Logger {
             console.error("[Logger] 无法创建每局日志文件:", error);
             this.closeGameLogStream();
         }
+    }
+
+    /** 只在显式开启调试的本局截图；异步截图结果不会写到下一局。 */
+    public captureGameDiagnostic(reason: string, capture: () => Promise<Buffer | null>): void {
+        const diagnostics = this.gameDiagnostics;
+        const file = this.gameLogFilePath;
+        const now = new Date();
+        if (!file || !diagnostics || diagnostics.busy || diagnostics.count >= Logger.MAX_GAME_SCREENSHOTS ||
+            now.getTime() - diagnostics.lastAt < Logger.GAME_SCREENSHOT_INTERVAL_MS) return;
+        diagnostics.lastAt = now.getTime();
+        diagnostics.busy = true;
+        const slug = reason.replace(/[^\w-]/g, '-').slice(0, 60) || 'failure';
+        const name = `${this.fileTimestamp(now)}_${slug}.png`;
+        const folder = path.join(path.dirname(file), 'screenshots');
+        void (async () => {
+            try {
+                const png = await capture();
+                if (!png?.length || this.gameDiagnostics !== diagnostics) return;
+                await fs.promises.mkdir(folder, {recursive: true});
+                if (this.gameDiagnostics !== diagnostics) return;
+                await fs.promises.writeFile(path.join(folder, name), png, {flag: 'wx'});
+                diagnostics.count++;
+                if (this.gameDiagnostics === diagnostics) this.info(`[对局调试] ${reason}: screenshots/${name}`);
+            } catch (error) {
+                if (this.gameDiagnostics === diagnostics) this.debug(`[对局调试] 截图未保存 (${reason}): ${String(error)}`);
+            } finally {
+                diagnostics.busy = false;
+            }
+        })();
+    }
+
+    private fileTimestamp(now: Date): string {
+        return `${this.formatDate(now)}_${this.formatClock(now).replace(/[:.]/g, '-')}`;
     }
 
     /** 结束当前对局日志文件 */
@@ -227,6 +262,7 @@ class Logger {
         this.gameLogStream = null;
         this.gameLogFilePath = null;
         this.gameLogStartedAt = null;
+        this.gameDiagnostics = null;
         if (stream) {
             try { stream.end(); } catch { /* 忽略重复关闭 */ }
         }
@@ -242,21 +278,39 @@ class Logger {
         }
     }
 
-    /** 删除过旧的每局日志，只保留最近 MAX_GAME_LOG_FILES 个文件 */
-    private cleanupOldGameLogs(dir: string): void {
+    /** 只清理软件生成的归档，不跟随链接、不递归删除。 */
+    private cleanupOldGameLogs(dir: string, current: string): void {
+        const stamp = /^game-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d{3}(?:\.log|-[A-Za-z0-9]{6})$/;
         try {
-            const files = fs.readdirSync(dir)
-                .filter(file => file.startsWith("game-") && file.endsWith(".log"))
-                .map(file => path.join(dir, file))
-                .map(filePath => ({filePath, mtime: fs.statSync(filePath).mtimeMs}))
+            const files = fs.readdirSync(dir, {withFileTypes: true})
+                .filter(entry => stamp.test(entry.name) && (entry.isFile() || entry.isDirectory()))
+                .map(entry => ({entry, filePath: path.join(dir, entry.name)}))
+                .filter(({filePath}) => filePath !== current)
+                .map(file => ({...file, mtime: fs.lstatSync(file.filePath).mtimeMs}))
                 .sort((a, b) => b.mtime - a.mtime);
 
-            for (const {filePath} of files.slice(Logger.MAX_GAME_LOG_FILES)) {
-                try { fs.unlinkSync(filePath); } catch { /* 忽略单个文件删除失败 */ }
+            for (const {entry, filePath} of files.slice(Logger.MAX_GAME_LOG_FILES - 1)) {
+                try {
+                    if (entry.isFile() && entry.name.endsWith('.log')) fs.unlinkSync(filePath);
+                    else if (entry.isDirectory() && !entry.name.endsWith('.log')) this.removeGameArchive(filePath);
+                } catch { /* 忽略单局清理失败 */ }
             }
-        } catch {
-            // 清理失败不影响日志记录
+        } catch { /* 清理失败不影响对局 */ }
+    }
+
+    private removeGameArchive(dir: string): void {
+        if (!fs.lstatSync(dir).isDirectory()) return;
+        const shots = path.join(dir, 'screenshots');
+        if (fs.existsSync(shots) && fs.lstatSync(shots).isDirectory()) {
+            for (const entry of fs.readdirSync(shots, {withFileTypes: true})) {
+                if (entry.isFile() && /^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d{3}_[\w-]+\.png$/.test(entry.name)) {
+                    fs.unlinkSync(path.join(shots, entry.name));
+                }
+            }
+            fs.rmdirSync(shots);
         }
+        fs.unlinkSync(path.join(dir, 'match.log'));
+        fs.rmdirSync(dir);
     }
 
     /**
