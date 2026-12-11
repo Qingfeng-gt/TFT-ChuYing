@@ -1364,7 +1364,7 @@ export const HomePage = () => {
             {showTakeover && <AiTakeoverPanel/>}
 
             {/* 数据采集：边玩边保存棋盘 / 备战席 / 装备素材 */}
-            <DataCollectionPanel/>
+            <DataCollectionPanel isRunning={isRunning}/>
 
             {/* 日志面板：标题栏中间是开始按钮 */}
             <LogPanel

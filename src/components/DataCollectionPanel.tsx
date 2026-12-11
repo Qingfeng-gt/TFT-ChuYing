@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import styled from 'styled-components';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import StopIcon from '@mui/icons-material/Stop';
@@ -161,7 +161,7 @@ function shortPath(path: string | null): string {
     return parts.length > 3 ? `…/${parts.slice(-3).join('/')}` : path;
 }
 
-export function DataCollectionPanel() {
+export function DataCollectionPanel({isRunning}: {isRunning: boolean}) {
     const [options, setOptions] = useState<CollectionOptions>({...DEFAULT_COLLECTION_OPTIONS});
     const [status, setStatus] = useState<CollectionStatus | null>(null);
     const [outputRoot, setOutputRoot] = useState('');
@@ -219,6 +219,32 @@ export function DataCollectionPanel() {
         const result = await window.dataCollection.openDir();
         if (result.error) setError(result.error);
     };
+
+    // 跟随挂机：用 ref 读取最新的运行 / busy 状态，避免把 start/stop 放进 effect 依赖里反复触发
+    const runningRef = useRef(running);
+    const busyRef = useRef(busy);
+    const startRef = useRef(start);
+    const stopRef = useRef(stop);
+    runningRef.current = running;
+    busyRef.current = busy;
+    startRef.current = start;
+    stopRef.current = stop;
+
+    useEffect(() => {
+        if (!options.autoFollowHex) return;
+        if (isRunning && !runningRef.current && !busyRef.current) {
+            void startRef.current();
+        }
+    }, [isRunning, options.autoFollowHex]);
+
+    useEffect(() => {
+        if (!options.autoFollowHex) return;
+        if (!isRunning && runningRef.current) {
+            void stopRef.current();
+        }
+        // 只在挂机状态变化时判断，避免采集状态更新时重复调用
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isRunning]);
 
     const phase = status?.phase ?? 'idle';
     const metrics = status ? [
@@ -282,6 +308,8 @@ export function DataCollectionPanel() {
                                 onChange={event => setOptions({...options, saveCrops: event.target.checked})}/>保存槽位裁图</label>
                             <label><input type="checkbox" checked={options.saveInventory} disabled={running}
                                 onChange={event => setOptions({...options, saveInventory: event.target.checked})}/>保存装备图标</label>
+                            <label><input type="checkbox" checked={options.autoFollowHex}
+                                onChange={event => setOptions({...options, autoFollowHex: event.target.checked})}/>跟随挂机自动开始 / 停止</label>
                         </div>
                     </SettingsGrid>
                     <Hint>

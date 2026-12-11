@@ -22,6 +22,8 @@ export interface CollectionOptions {
     saveCrops: boolean;
     /** 是否保存装备栏图标裁图 */
     saveInventory: boolean;
+    /** 跟随挂机：开始挂机时自动开始采集，停止挂机时自动停止 */
+    autoFollowHex: boolean;
 }
 
 export const DEFAULT_COLLECTION_OPTIONS: CollectionOptions = {
@@ -31,6 +33,7 @@ export const DEFAULT_COLLECTION_OPTIONS: CollectionOptions = {
     saveFrames: true,
     saveCrops: true,
     saveInventory: true,
+    autoFollowHex: false,
 };
 
 /** 把来自 UI / electron-store 的参数收敛到安全范围 */
@@ -46,6 +49,7 @@ export function normalizeCollectionOptions(value: Partial<CollectionOptions>): C
         saveFrames: value.saveFrames !== false,
         saveCrops: value.saveCrops !== false,
         saveInventory: value.saveInventory !== false,
+        autoFollowHex: value.autoFollowHex === true,
     };
 }
 
