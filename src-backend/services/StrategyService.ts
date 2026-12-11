@@ -2712,7 +2712,7 @@ export class StrategyService {
      * 从“小小英雄 -> 法球”方向延长到棋盘外的空地
      * @description 直接点球心或棋盘内的点容易被棋子/地形挡住；沿同一条延长线点到
      *              棋盘外，小小英雄会朝该点走过去，顺路捡起法球。
-     *              落点再限制在客户区上半部分，避开备战席、商店和右侧玩家列表。
+     *              落点再限制在 lootClickRegion 内（可由调试点位校准）。
      */
     private getLootOrbExtendedPoint(
         orb: LootOrb,
@@ -2747,7 +2747,7 @@ export class StrategyService {
         return positive.length > 0 ? Math.min(...positive) : 0;
     }
 
-    /** 把点击目标限制在可点击的棋盘外区域，避免点到 HUD / 备战席 / 商店 */
+    /** 把点击目标限制在 lootClickRegion 内；该区域由调试点位校准 */
     private clampToLootClickRegion(point: {x: number; y: number}): {x: number; y: number} {
         return {
             x: Math.round(Math.max(lootClickRegion.leftTop.x, Math.min(lootClickRegion.rightBottom.x, point.x))),

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { ChangeEvent, SyntheticEvent } from "react";
 import styled from "styled-components";
 import { ThemeType } from "../../styles/theme.ts";
 import { hextechPanel, hextechPanelSeeThrough, hextechSectionTitle, hextechButtonGhost, hextechButtonPrimary, hextechButtonGold, hextechButtonDanger } from "../../styles/hextech.ts";
@@ -7,6 +8,8 @@ import { toast } from "../toast/toast-core.ts";
 import { usePageActive } from "../../hooks/usePageActive";
 import { TFTMode } from "../../../src-backend/TFTProtocol.ts";
 import type { DebugScreenshotResult, DebugScreenshotState } from "../../../electron/preload.ts";
+import { DEBUG_REGION_GROUPS, DEBUG_SEASONS, DEFAULT_DEBUG_SEASON, cloneDefaultRegionGroups, readRegionGroupsFromProfile,
+    type DebugRegionGroup, type DebugRegionPoint, type DebugRegionProfile, type DebugRegionRect } from "../../../src-backend/tft/recognition/RegionCatalog.ts";
 
 // -------------------------------------------------------------------
 // ✨ 样式组件定义 (Styled Components Definitions) ✨
@@ -120,6 +123,103 @@ const HintText = styled.p<{ $warning?: boolean }>`
   color: ${props => props.$warning ? props.theme.colors.warning : props.theme.colors.textSecondary};
   text-align: start;
   word-break: break-all;
+`;
+
+// 识别区域可视化：区域分组按钮
+const RegionGroupButton = styled.button<{ $active?: boolean; $color: string }>`
+  background: ${props => props.$active ? `${props.$color}33` : 'transparent'};
+  border: 1px solid ${props => props.$active ? props.$color : 'rgba(255, 255, 255, 0.16)'};
+  color: ${props => props.$active ? props.$color : props.theme.colors.text};
+  border-radius: 4px;
+  padding: 5px 10px;
+  font-size: ${props => props.theme.fontSizes.small};
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+
+  &:hover {
+    border-color: ${props => props.$color};
+  }
+`;
+
+// 识别区域可视化：图片 + SVG 覆盖层
+const RegionCanvasShell = styled.div`
+  margin-top: ${props => props.theme.spacing.small};
+  max-height: 70vh;
+  overflow: auto;
+  border: 1px solid ${props => props.theme.colors.goldDeep};
+  background: #000;
+`;
+
+// 识别区域可视化：缩放工具条
+const ZoomBar = styled.div`
+  display: flex;
+  align-items: center;
+  gap: ${props => props.theme.spacing.small};
+  flex-wrap: wrap;
+  margin-top: ${props => props.theme.spacing.small};
+
+  input[type='range'] {
+    flex: 1;
+    min-width: 160px;
+  }
+`;
+
+// 识别区域可视化：坐标清单
+const RegionLegend = styled.pre`
+  margin: ${props => props.theme.spacing.small} 0 0 0;
+  padding: ${props => props.theme.spacing.small};
+  max-height: 180px;
+  overflow: auto;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+  color: ${props => props.theme.colors.textSecondary};
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  white-space: pre-wrap;
+`;
+
+// 识别区域可视化：赛季选择
+const SeasonSelect = styled.select`
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid ${props => props.theme.colors.goldDeep};
+  border-radius: 4px;
+  color: ${props => props.theme.colors.text};
+  padding: 6px 10px;
+  font-size: ${props => props.theme.fontSizes.small};
+`;
+
+// 识别区域可视化：选中项的数值编辑面板
+const RegionEditorPanel = styled.div`
+  margin-top: ${props => props.theme.spacing.small};
+  padding: ${props => props.theme.spacing.small};
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.25);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: ${props => props.theme.spacing.small};
+`;
+
+// 识别区域可视化：数值输入
+const EditorField = styled.label`
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: ${props => props.theme.colors.textSecondary};
+
+  input {
+    width: 84px;
+    background: rgba(0, 0, 0, 0.4);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 3px;
+    color: ${props => props.theme.colors.text};
+    padding: 4px 6px;
+    font-size: 12px;
+  }
 `;
 
 // -------------------------------------------------------------------
@@ -346,6 +446,623 @@ const TftScreenshotTool = () => {
 };
 
 /**
+ * 识别区域可视化 / 编辑器（调试版）
+ * @description 选择一张 TFT 客户区截图，叠加 TFTProtocolS18 里的识别区域和点击点；
+ *              可以按赛季保存，并直接拖动矩形/点、拖手柄缩放或输入精确数值。
+ *              截图可以本地选择，也可以读取截图目录里最新的一张。
+ */
+const REGION_REFERENCE_WIDTH = 1280;
+const REGION_REFERENCE_HEIGHT = 720;
+const MIN_REGION_SIZE = 4;
+
+type RegionSelection = { groupId: string; kind: 'rect' | 'point'; itemId: string };
+type RectHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+type DragEventLike = { clientX: number; clientY: number; preventDefault: () => void; stopPropagation: () => void };
+
+const HANDLE_POINTS: Array<{ key: RectHandle; fx: number; fy: number; cursor: string }> = [
+    { key: 'nw', fx: 0, fy: 0, cursor: 'nwse-resize' },
+    { key: 'n', fx: 0.5, fy: 0, cursor: 'ns-resize' },
+    { key: 'ne', fx: 1, fy: 0, cursor: 'nesw-resize' },
+    { key: 'e', fx: 1, fy: 0.5, cursor: 'ew-resize' },
+    { key: 'se', fx: 1, fy: 1, cursor: 'nwse-resize' },
+    { key: 's', fx: 0.5, fy: 1, cursor: 'ns-resize' },
+    { key: 'sw', fx: 0, fy: 1, cursor: 'nesw-resize' },
+    { key: 'w', fx: 0, fy: 0.5, cursor: 'ew-resize' },
+];
+
+const readInputInt = (value: string, fallback: number): number => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? Math.round(parsed) : fallback;
+};
+
+const resizeRegionRect = (origin: DebugRegionRect, dx: number, dy: number, handle: RectHandle): Pick<DebugRegionRect, 'left' | 'top' | 'width' | 'height'> => {
+    let { left, top, width, height } = origin;
+    if (handle.includes('w')) { left += dx; width -= dx; }
+    if (handle.includes('e')) { width += dx; }
+    if (handle.includes('n')) { top += dy; height -= dy; }
+    if (handle.includes('s')) { height += dy; }
+    if (width < MIN_REGION_SIZE) {
+        if (handle.includes('w')) left -= MIN_REGION_SIZE - width;
+        width = MIN_REGION_SIZE;
+    }
+    if (height < MIN_REGION_SIZE) {
+        if (handle.includes('n')) top -= MIN_REGION_SIZE - height;
+        height = MIN_REGION_SIZE;
+    }
+    return { left: Math.round(left), top: Math.round(top), width: Math.round(width), height: Math.round(height) };
+};
+
+const DebugRegionViewer = () => {
+    const [season, setSeason] = useState<string>(DEFAULT_DEBUG_SEASON);
+    const [groups, setGroups] = useState<DebugRegionGroup[]>(() => cloneDefaultRegionGroups());
+    const [dirty, setDirty] = useState(false);
+    const [loadingProfile, setLoadingProfile] = useState(false);
+    const [savingProfile, setSavingProfile] = useState(false);
+
+    const [imageUrl, setImageUrl] = useState<string | null>(null);
+    const [imageName, setImageName] = useState<string | null>(null);
+    const [imageKey, setImageKey] = useState(0);
+    const [natural, setNatural] = useState<{width: number; height: number} | null>(null);
+    const [zoom, setZoom] = useState(1);
+    const [groupId, setGroupId] = useState(DEBUG_REGION_GROUPS[0].id);
+    const [showLabels, setShowLabels] = useState(true);
+    const [selected, setSelected] = useState<RegionSelection | null>(null);
+    const [loadingLatest, setLoadingLatest] = useState(false);
+
+    const fileRef = useRef<HTMLInputElement>(null);
+    const profileFileRef = useRef<HTMLInputElement>(null);
+    const shellRef = useRef<HTMLDivElement>(null);
+    const svgRef = useRef<SVGSVGElement>(null);
+    const contentRef = useRef<SVGGElement>(null);
+    const blobUrlRef = useRef<string | null>(null);
+    const dragCleanupRef = useRef<(() => void) | null>(null);
+    const loadSequenceRef = useRef(0);
+
+    useEffect(() => () => {
+        dragCleanupRef.current?.();
+        if (blobUrlRef.current) URL.revokeObjectURL(blobUrlRef.current);
+    }, []);
+
+    const activeGroup: DebugRegionGroup = groups.find(item => item.id === groupId) ?? groups[0] ?? DEBUG_REGION_GROUPS[0];
+    const selectedGroup = selected ? groups.find(item => item.id === selected.groupId) : undefined;
+    const selectedRect = selected?.kind === 'rect'
+        ? selectedGroup?.rects.find(item => item.id === selected.itemId) : undefined;
+    const selectedPoint = selected?.kind === 'point'
+        ? selectedGroup?.points.find(item => item.id === selected.itemId) : undefined;
+
+    const loadSeason = useCallback(async (nextSeason: string) => {
+        const sequence = ++loadSequenceRef.current;
+        setLoadingProfile(true);
+        try {
+            const result = await window.debugTools.readRegionProfile(nextSeason);
+            if (sequence !== loadSequenceRef.current) return;
+            if (result.error) {
+                toast.error(result.error);
+                setGroups(cloneDefaultRegionGroups());
+            } else {
+                setGroups(readRegionGroupsFromProfile(result.data) ?? cloneDefaultRegionGroups());
+            }
+            setSeason(nextSeason);
+            setSelected(null);
+            setDirty(false);
+        } catch (error) {
+            if (sequence !== loadSequenceRef.current) return;
+            toast.error(`读取 ${nextSeason} 区域配置失败: ${getErrorMessage(error)}`);
+            setGroups(cloneDefaultRegionGroups());
+            setSeason(nextSeason);
+            setSelected(null);
+            setDirty(false);
+        } finally {
+            if (sequence === loadSequenceRef.current) setLoadingProfile(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        void loadSeason(DEFAULT_DEBUG_SEASON);
+    }, [loadSeason]);
+
+    const handleSeasonChange = (event: ChangeEvent<HTMLSelectElement>) => {
+        const next = event.target.value;
+        if (next === season) return;
+        if (dirty && !window.confirm('当前赛季有未保存修改，切换会丢失。继续？')) return;
+        void loadSeason(next);
+    };
+
+    const handleSaveProfile = async () => {
+        setSavingProfile(true);
+        try {
+            const profile: DebugRegionProfile = { season, updatedAt: new Date().toISOString(), groups };
+            const result = await window.debugTools.saveRegionProfile(season, profile);
+            if (result.error) {
+                toast.error(result.error);
+                return;
+            }
+            setDirty(false);
+            toast.success(`已保存 ${season} 区域配置`);
+        } catch (error) {
+            toast.error(`保存 ${season} 区域配置失败: ${getErrorMessage(error)}`);
+        } finally {
+            setSavingProfile(false);
+        }
+    };
+
+    const handleResetProfile = () => {
+        if (!window.confirm('重置为当前内置默认区域？未保存的修改会丢失。')) return;
+        setGroups(cloneDefaultRegionGroups());
+        setSelected(null);
+        setDirty(true);
+    };
+
+    const handleOpenProfileDir = async () => {
+        const result = await window.debugTools.openRegionProfileDir();
+        if (result.error) toast.error(result.error);
+    };
+
+    const handleCopyJson = async () => {
+        try {
+            const profile: DebugRegionProfile = { season, updatedAt: new Date().toISOString(), groups };
+            await navigator.clipboard.writeText(JSON.stringify(profile, null, 2));
+            toast.success('已复制当前赛季 JSON');
+        } catch {
+            toast.error('复制 JSON 失败');
+        }
+    };
+
+    const handleImportProfile = async (event: ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (!file) return;
+        try {
+            const raw: unknown = JSON.parse(await file.text());
+            const parsed = readRegionGroupsFromProfile(raw);
+            if (!parsed) {
+                toast.error('JSON 中没有可用的区域数据');
+                return;
+            }
+            setGroups(parsed);
+            setSelected(null);
+            setDirty(true);
+            toast.success('已导入区域配置，记得点保存');
+        } catch (error) {
+            toast.error(`导入失败: ${getErrorMessage(error)}`);
+        }
+    };
+
+    const setBlobImage = (file: File) => {
+        if (blobUrlRef.current) URL.revokeObjectURL(blobUrlRef.current);
+        const url = URL.createObjectURL(file);
+        blobUrlRef.current = url;
+        setImageUrl(url);
+        setImageName(file.name);
+        setNatural(null);
+        setImageKey(key => key + 1);
+    };
+
+    const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0];
+        if (file) setBlobImage(file);
+        // 允许连续选择同一个文件
+        event.target.value = '';
+    };
+
+    const handleLoadLatest = async () => {
+        setLoadingLatest(true);
+        try {
+            const result = await window.debugTools.getLatestScreenshot();
+            if (result.error || !result.dataUrl) {
+                toast.error(result.error ?? '没有可用的 TFT 截图');
+                return;
+            }
+            if (blobUrlRef.current) {
+                URL.revokeObjectURL(blobUrlRef.current);
+                blobUrlRef.current = null;
+            }
+            setImageUrl(result.dataUrl);
+            setImageName(result.fileName ?? 'latest.png');
+            setNatural(null);
+            setImageKey(key => key + 1);
+        } catch (error) {
+            toast.error(`读取最新截图失败: ${getErrorMessage(error)}`);
+        } finally {
+            setLoadingLatest(false);
+        }
+    };
+
+    const handleImageLoad = (event: SyntheticEvent<HTMLImageElement>) => {
+        const { naturalWidth, naturalHeight } = event.currentTarget;
+        if (!naturalWidth || !naturalHeight) return;
+        setNatural({ width: naturalWidth, height: naturalHeight });
+        const available = (shellRef.current?.clientWidth ?? naturalWidth) - 8;
+        setZoom(Math.min(1, Math.max(0.25, available / naturalWidth)));
+    };
+
+    const fitToWidth = () => {
+        if (!natural) return;
+        const available = (shellRef.current?.clientWidth ?? natural.width) - 8;
+        setZoom(Math.min(1, Math.max(0.25, available / natural.width)));
+    };
+
+    const clearImage = () => {
+        if (blobUrlRef.current) {
+            URL.revokeObjectURL(blobUrlRef.current);
+            blobUrlRef.current = null;
+        }
+        setImageUrl(null);
+        setImageName(null);
+        setNatural(null);
+    };
+
+    const updateGroup = (targetGroupId: string, updater: (group: DebugRegionGroup) => DebugRegionGroup) => {
+        setGroups(prev => prev.map(group => group.id === targetGroupId ? updater(group) : group));
+        setDirty(true);
+    };
+
+    const updateRect = (targetGroupId: string, rectId: string, patch: Partial<DebugRegionRect>) => {
+        updateGroup(targetGroupId, group => ({
+            ...group,
+            rects: group.rects.map(rect => rect.id === rectId ? { ...rect, ...patch } : rect),
+        }));
+    };
+
+    const updatePoint = (targetGroupId: string, pointId: string, patch: Partial<DebugRegionPoint>) => {
+        updateGroup(targetGroupId, group => ({
+            ...group,
+            points: group.points.map(point => point.id === pointId ? { ...point, ...patch } : point),
+        }));
+    };
+
+    const toReferencePoint = (event: {clientX: number; clientY: number}): {x: number; y: number} | null => {
+        const svg = svgRef.current;
+        const content = contentRef.current;
+        if (!svg || !content) return null;
+        const matrix = content.getScreenCTM();
+        if (!matrix) return null;
+        const point = svg.createSVGPoint();
+        point.x = event.clientX;
+        point.y = event.clientY;
+        const local = point.matrixTransform(matrix.inverse());
+        return { x: local.x, y: local.y };
+    };
+
+    const beginDrag = (event: DragEventLike, target: RegionSelection, mode: 'move' | 'resize', handle?: RectHandle) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setSelected(target);
+        const start = toReferencePoint(event);
+        if (!start) return;
+        const group = groups.find(item => item.id === target.groupId);
+        const rectStart = target.kind === 'rect' ? group?.rects.find(item => item.id === target.itemId) : undefined;
+        const pointStart = target.kind === 'point' ? group?.points.find(item => item.id === target.itemId) : undefined;
+        if (!rectStart && !pointStart) return;
+        const rectOrigin = rectStart ? { ...rectStart } : null;
+        const pointOrigin = pointStart ? { ...pointStart } : null;
+
+        const onMove = (moveEvent: PointerEvent) => {
+            const current = toReferencePoint(moveEvent);
+            if (!current) return;
+            const dx = Math.round(current.x - start.x);
+            const dy = Math.round(current.y - start.y);
+            if (mode === 'move') {
+                if (rectOrigin) updateRect(target.groupId, target.itemId, { left: rectOrigin.left + dx, top: rectOrigin.top + dy });
+                else if (pointOrigin) updatePoint(target.groupId, target.itemId, { x: pointOrigin.x + dx, y: pointOrigin.y + dy });
+            } else if (rectOrigin && handle) {
+                updateRect(target.groupId, target.itemId, resizeRegionRect(rectOrigin, dx, dy, handle));
+            }
+        };
+        const onUp = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            dragCleanupRef.current = null;
+        };
+        dragCleanupRef.current?.();
+        dragCleanupRef.current = onUp;
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+    };
+
+    const legend = [
+        ...activeGroup.rects.map(item => `${item.label}: x=${item.left} y=${item.top} w=${item.width} h=${item.height}`),
+        ...activeGroup.points.map(item => `${item.label}: (${item.x}, ${item.y})`),
+    ].join('\n');
+
+    const copyCoordinates = async () => {
+        try {
+            await navigator.clipboard.writeText(legend);
+            toast.success('已复制当前区域坐标');
+        } catch {
+            toast.error('复制坐标失败');
+        }
+    };
+
+    return (
+        <>
+            <SectionHeader>🎯 识别区域可视化 / 编辑器</SectionHeader>
+            <Card>
+                <ToolRow>
+                    <ToolText>
+                        <h3>按赛季保存点位</h3>
+                        <p>每个赛季可以保存一套自己的区域数据。未保存过时使用内置默认（当前以 S19 为底），保存后写入用户数据目录的 region-profiles/&lt;赛季&gt;.json，下一次开始挂机时按当前模式对应赛季应用（主赛季用 S19，S4 回归用 S4）。</p>
+                    </ToolText>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                        <SeasonSelect value={season} onChange={handleSeasonChange} disabled={loadingProfile}>
+                            {DEBUG_SEASONS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+                        </SeasonSelect>
+                        <DebugButton $variant="primary" onClick={handleSaveProfile} disabled={savingProfile || loadingProfile}>
+                            {savingProfile ? '保存中…' : '保存'}
+                        </DebugButton>
+                        <DebugButton onClick={handleResetProfile} disabled={loadingProfile}>重置默认</DebugButton>
+                        <DebugButton onClick={handleOpenProfileDir}>打开配置目录</DebugButton>
+                        <DebugButton onClick={handleCopyJson}>复制 JSON</DebugButton>
+                        <DebugButton onClick={() => profileFileRef.current?.click()}>导入 JSON</DebugButton>
+                    </div>
+                </ToolRow>
+                <input
+                    ref={profileFileRef}
+                    type="file"
+                    accept="application/json,.json"
+                    style={{ display: 'none' }}
+                    onChange={handleImportProfile}
+                />
+                <HintText $warning={dirty}>
+                    {dirty ? `${season} 有未保存修改，切换赛季或重置前记得保存。` : `当前赛季：${season}（内置默认或已保存）。`}
+                </HintText>
+                <ButtonGrid>
+                    <DebugButton onClick={() => fileRef.current?.click()}>选择本地图片</DebugButton>
+                    <DebugButton $variant="primary" onClick={handleLoadLatest} disabled={loadingLatest}>
+                        {loadingLatest ? '读取中…' : '加载最新 TFT 截图'}
+                    </DebugButton>
+                    {imageUrl && <DebugButton $variant="danger" onClick={clearImage}>清空图片</DebugButton>}
+                </ButtonGrid>
+                <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    style={{ display: 'none' }}
+                    onChange={handleFileChange}
+                />
+                {imageUrl ? (
+                    <>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+                            {groups.map(item => (
+                                <RegionGroupButton
+                                    key={item.id}
+                                    $active={item.id === activeGroup.id}
+                                    $color={item.color}
+                                    onClick={() => { setGroupId(item.id); setSelected(null); }}
+                                >
+                                    {item.label}
+                                </RegionGroupButton>
+                            ))}
+                        </div>
+                        <ToolRow style={{ marginTop: 8 }}>
+                            <ToolText>
+                                <h3>{activeGroup.label}</h3>
+                                <p>{activeGroup.description}。拖动矩形/点可移动，选中矩形后拖白色手柄可缩放，也可以在下方输入精确数值。</p>
+                            </ToolText>
+                            <label style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                                <input type="checkbox" checked={showLabels} onChange={event => setShowLabels(event.target.checked)} />
+                                显示名称
+                            </label>
+                        </ToolRow>
+                        <ZoomBar>
+                            <span style={{ whiteSpace: 'nowrap' }}>缩放 {Math.round(zoom * 100)}%</span>
+                            <input
+                                type="range"
+                                min={0.25}
+                                max={2}
+                                step={0.05}
+                                value={zoom}
+                                onChange={event => setZoom(Number(event.target.value))}
+                            />
+                            <DebugButton onClick={fitToWidth}>适应宽度</DebugButton>
+                            <DebugButton onClick={() => setZoom(1)}>100%</DebugButton>
+                            <DebugButton onClick={copyCoordinates}>复制坐标清单</DebugButton>
+                        </ZoomBar>
+                        <RegionCanvasShell ref={shellRef}>
+                            <div style={{ width: natural ? natural.width * zoom : '100%', margin: '0 auto', position: 'relative' }}>
+                                <img
+                                    key={imageKey}
+                                    src={imageUrl}
+                                    alt={imageName ?? 'TFT 截图'}
+                                    draggable={false}
+                                    onLoad={handleImageLoad}
+                                    style={{ display: 'block', width: '100%', userSelect: 'none' }}
+                                />
+                                {natural && (
+                                    <svg
+                                        ref={svgRef}
+                                        viewBox={`0 0 ${natural.width} ${natural.height}`}
+                                        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}
+                                    >
+                                        <g
+                                            ref={contentRef}
+                                            transform={`scale(${natural.width / REGION_REFERENCE_WIDTH} ${natural.height / REGION_REFERENCE_HEIGHT})`}
+                                        >
+                                            <rect
+                                                x={0}
+                                                y={0}
+                                                width={REGION_REFERENCE_WIDTH}
+                                                height={REGION_REFERENCE_HEIGHT}
+                                                fill="transparent"
+                                                style={{ pointerEvents: 'all' }}
+                                                onPointerDown={() => setSelected(null)}
+                                            />
+                                            {activeGroup.rects.map(item => {
+                                                const isSelected = selectedRect?.id === item.id && selected?.groupId === activeGroup.id;
+                                                return (
+                                                    <g key={item.id}>
+                                                        <rect
+                                                            x={item.left}
+                                                            y={item.top}
+                                                            width={item.width}
+                                                            height={item.height}
+                                                            fill={activeGroup.color}
+                                                            fillOpacity={0.12}
+                                                            stroke={isSelected ? '#ffffff' : activeGroup.color}
+                                                            strokeWidth={isSelected ? 3 : 2}
+                                                            strokeDasharray={isSelected ? '8 4' : undefined}
+                                                            style={{ pointerEvents: 'all', cursor: 'move' }}
+                                                            onPointerDown={event => beginDrag(event, { groupId: activeGroup.id, kind: 'rect', itemId: item.id }, 'move')}
+                                                        />
+                                                        {showLabels && (
+                                                            <text
+                                                                x={item.left + 4}
+                                                                y={item.top + 15}
+                                                                fill={activeGroup.color}
+                                                                stroke="#000"
+                                                                strokeWidth={3}
+                                                                paintOrder="stroke"
+                                                                fontSize={13}
+                                                                fontFamily="monospace"
+                                                                style={{ pointerEvents: 'none' }}
+                                                            >
+                                                                {item.label}
+                                                            </text>
+                                                        )}
+                                                    </g>
+                                                );
+                                            })}
+                                            {activeGroup.points.map(item => {
+                                                const isSelected = selectedPoint?.id === item.id && selected?.groupId === activeGroup.id;
+                                                return (
+                                                    <g key={item.id}>
+                                                        <circle
+                                                            cx={item.x}
+                                                            cy={item.y}
+                                                            r={isSelected ? 7 : 5}
+                                                            fill={isSelected ? '#ffffff' : activeGroup.color}
+                                                            stroke="#000"
+                                                            strokeWidth={2}
+                                                            style={{ pointerEvents: 'all', cursor: 'move' }}
+                                                            onPointerDown={event => beginDrag(event, { groupId: activeGroup.id, kind: 'point', itemId: item.id }, 'move')}
+                                                        />
+                                                        {showLabels && (
+                                                            <text
+                                                                x={item.x + 8}
+                                                                y={item.y + 4}
+                                                                fill={activeGroup.color}
+                                                                stroke="#000"
+                                                                strokeWidth={3}
+                                                                paintOrder="stroke"
+                                                                fontSize={12}
+                                                                fontFamily="monospace"
+                                                                style={{ pointerEvents: 'none' }}
+                                                            >
+                                                                {item.label}
+                                                            </text>
+                                                        )}
+                                                    </g>
+                                                );
+                                            })}
+                                            {selectedRect && selected && selected.groupId === activeGroup.id && HANDLE_POINTS.map(handle => (
+                                                <rect
+                                                    key={handle.key}
+                                                    x={selectedRect.left + selectedRect.width * handle.fx - 5}
+                                                    y={selectedRect.top + selectedRect.height * handle.fy - 5}
+                                                    width={10}
+                                                    height={10}
+                                                    fill="#ffffff"
+                                                    stroke="#000"
+                                                    strokeWidth={1}
+                                                    style={{ pointerEvents: 'all', cursor: handle.cursor }}
+                                                    onPointerDown={event => beginDrag(event, selected, 'resize', handle.key)}
+                                                />
+                                            ))}
+                                        </g>
+                                    </svg>
+                                )}
+                            </div>
+                        </RegionCanvasShell>
+                        {(selectedRect || selectedPoint) && selected && (
+                            <RegionEditorPanel>
+                                <strong style={{ width: '100%' }}>编辑：{selectedRect ? '矩形' : '点'}</strong>
+                                {selectedRect ? (
+                                    <>
+                                        <EditorField>
+                                            名称
+                                            <input
+                                                value={selectedRect.label}
+                                                style={{ width: 160 }}
+                                                onChange={event => updateRect(selected.groupId, selectedRect.id, { label: event.target.value })}
+                                            />
+                                        </EditorField>
+                                        <EditorField>
+                                            X
+                                            <input
+                                                type="number"
+                                                value={selectedRect.left}
+                                                onChange={event => updateRect(selected.groupId, selectedRect.id, { left: readInputInt(event.target.value, selectedRect.left) })}
+                                            />
+                                        </EditorField>
+                                        <EditorField>
+                                            Y
+                                            <input
+                                                type="number"
+                                                value={selectedRect.top}
+                                                onChange={event => updateRect(selected.groupId, selectedRect.id, { top: readInputInt(event.target.value, selectedRect.top) })}
+                                            />
+                                        </EditorField>
+                                        <EditorField>
+                                            宽
+                                            <input
+                                                type="number"
+                                                value={selectedRect.width}
+                                                onChange={event => updateRect(selected.groupId, selectedRect.id, { width: Math.max(MIN_REGION_SIZE, readInputInt(event.target.value, selectedRect.width)) })}
+                                            />
+                                        </EditorField>
+                                        <EditorField>
+                                            高
+                                            <input
+                                                type="number"
+                                                value={selectedRect.height}
+                                                onChange={event => updateRect(selected.groupId, selectedRect.id, { height: Math.max(MIN_REGION_SIZE, readInputInt(event.target.value, selectedRect.height)) })}
+                                            />
+                                        </EditorField>
+                                    </>
+                                ) : selectedPoint ? (
+                                    <>
+                                        <EditorField>
+                                            名称
+                                            <input
+                                                value={selectedPoint.label}
+                                                style={{ width: 160 }}
+                                                onChange={event => updatePoint(selected.groupId, selectedPoint.id, { label: event.target.value })}
+                                            />
+                                        </EditorField>
+                                        <EditorField>
+                                            X
+                                            <input
+                                                type="number"
+                                                value={selectedPoint.x}
+                                                onChange={event => updatePoint(selected.groupId, selectedPoint.id, { x: readInputInt(event.target.value, selectedPoint.x) })}
+                                            />
+                                        </EditorField>
+                                        <EditorField>
+                                            Y
+                                            <input
+                                                type="number"
+                                                value={selectedPoint.y}
+                                                onChange={event => updatePoint(selected.groupId, selectedPoint.id, { y: readInputInt(event.target.value, selectedPoint.y) })}
+                                            />
+                                        </EditorField>
+                                    </>
+                                ) : null}
+                            </RegionEditorPanel>
+                        )}
+                        {legend && <RegionLegend>{legend}</RegionLegend>}
+                        <HintText>
+                            图片：{imageName}{natural ? `（${natural.width}×${natural.height}）` : ''}
+                        </HintText>
+                    </>
+                ) : (
+                    <HintText>先选择图片，或点「加载最新 TFT 截图」读取截图目录里最新的一张。区域编辑需要先加载图片。</HintText>
+                )}
+            </Card>
+        </>
+    );
+};
+
+/**
  * 调试用的模式开关
  * @description 发条鸟的商店、等级、金币、装备栏位置和普通模式不同，选错了会识别不出来。
  *              只影响调试面板，不改主页选的模式；没动过时跟随主页
@@ -388,6 +1105,9 @@ const DebugPage = () => {
 
             {/* TFT 窗口截图（仅开发版显示） */}
             <TftScreenshotTool />
+
+            {/* 识别区域可视化 */}
+            <DebugRegionViewer />
 
             {/* LCU 客户端操作 */}
             <SectionHeader>🎮 LCU 客户端</SectionHeader>

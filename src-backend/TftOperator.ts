@@ -183,8 +183,8 @@ const STREAK_MIN_COLORED_PIXELS = 25;
 
 /**
  * 海克斯刷新按钮可用时，按钮区域里的黄色像素下限。
- * @description S18 1280x720 实测：三张卡片的刷新按钮都能点，按钮区域约 525 个黄色像素；
- *              没有刷新机会时按钮会变暗。阈值取 300，避免只靠按钮边框的少量金色误判为可用。
+ * @description S19 1280x720 截图实测：可用按钮（完整区域）约 500 个黄色像素，
+ *              已用完的深色按钮为 0。阈值取 300，避免只靠少量金色误判为可用。
  */
 const AUGMENT_REFRESH_MIN_YELLOW_PIXELS = 300;
 
@@ -603,7 +603,12 @@ class TftOperator {
                     const b = mat.data[i + 2];
                     if (r > 120 && g > 80 && b < 100 && r > b + 40) yellowPixels++;
                 }
-                return yellowPixels >= AUGMENT_REFRESH_MIN_YELLOW_PIXELS;
+                const available = yellowPixels >= AUGMENT_REFRESH_MIN_YELLOW_PIXELS;
+                logger.debug(
+                    `[TftOperator] 海克斯刷新按钮 ${slotKey}: 黄色像素 ${yellowPixels} ` +
+                    `(阈值 ${AUGMENT_REFRESH_MIN_YELLOW_PIXELS}) -> ${available ? '可用' : '已用完'}`
+                );
+                return available;
             } finally {
                 mat.delete();
             }
@@ -2435,13 +2440,28 @@ class TftOperator {
 
     /** 仅 Debug 对局生效；不抢焦点，不截整个桌面。 */
     public captureDiagnostic(reason: string): void {
-        if (settingsStore.get('showDebugPage') !== true || settingsStore.get('debugGameScreenshotsEnabled') !== true) return;
+        const debugPage = settingsStore.get('showDebugPage') === true;
+        const screenshots = settingsStore.get('debugGameScreenshotsEnabled') === true;
+        if (!debugPage || !screenshots) {
+            logger.debug(
+                `[对局调试] 跳过截图 (${reason}): ` +
+                `显示调试页面=${debugPage ? '开' : '关'}，对局异常自动截图=${screenshots ? '开' : '关'}`
+            );
+            return;
+        }
         logger.captureGameDiagnostic(reason, async () => {
             const view = await tftWindowLocator.bindForegroundClient();
-            if (!view) return null;
+            if (!view) {
+                logger.debug(`[对局调试] 截图跳过 (${reason}): 游戏窗口不在前台或坐标不一致`);
+                return null;
+            }
             const {left, top, width, height} = view.rect;
             const png = await screenCapture.captureRegionAsPng(new Region(left, top, width, height), false);
-            return await view.isCurrent() && settingsStore.get('showDebugPage') &&
+            if (!await view.isCurrent()) {
+                logger.debug(`[对局调试] 截图丢弃 (${reason}): 截图期间游戏窗口发生变化`);
+                return null;
+            }
+            return settingsStore.get('showDebugPage') &&
                 settingsStore.get('debugGameScreenshotsEnabled') ? png : null;
         });
     }
