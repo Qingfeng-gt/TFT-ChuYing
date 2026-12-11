@@ -29,6 +29,8 @@ export interface GameStageResult {
     type: GameStageType;
     /** 原始阶段文本 (如 "2-1", "3-5")，识别失败时为空字符串 */
     stageText: string;
+    /** 识别使用的区域来源：1-x 靠右小区域、2-x+ 靠左小区域，或发条鸟固定区域 */
+    source?: 'classic-1x' | 'classic-2x' | 'clockwork';
 }
 
 export enum TFTMode {

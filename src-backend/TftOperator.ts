@@ -896,25 +896,29 @@ class TftOperator {
                 return this.repairMissingStagePart(recognized);
             };
 
-            const readStageText = async (): Promise<string> => {
-                const normalRegion = this.getStageAbsoluteRegion(false);
-                const stageOneRegion = this.getStageAbsoluteRegion(true);
-                const attempts: Region[] = [normalRegion, stageOneRegion];
-
-                let lastText = '';
-                for (const region of attempts) {
+            type StageReadSource = 'classic-1x' | 'classic-2x';
+            const readStageText = async (): Promise<{text: string; source: StageReadSource}> => {
+                // 经典/排位的阶段文字位置跟顶部回合图标数量有关：
+                // 1-x 只有 4 局，文字靠右；2-x 起变成 7 局，文字靠左。
+                // 优先按上一可信阶段选小区域；读不到合法阶段时才回退到另一块。
+                const last = this.getLastValidStageParts();
+                const primaryIsStageOne = !last || last.stage === 1;
+                const readWith = async (isStageOne: boolean): Promise<{text: string; source: StageReadSource}> => {
+                    const source: StageReadSource = isStageOne ? 'classic-1x' : 'classic-2x';
                     try {
-                        const text = await recognizeStageText(region);
-                        if (text) lastText = text;
-                        if (isValidStageFormat(text)) return text;
+                        return {text: await recognizeStageText(this.getStageAbsoluteRegion(isStageOne)), source};
                     } catch (error) {
                         logger.debug(
                             `[TftOperator] 阶段 OCR 尝试失败: ` +
                             `${error instanceof Error ? error.message : error}`
                         );
+                        return {text: '', source};
                     }
-                }
-                return lastText;
+                };
+                const primary = await readWith(primaryIsStageOne);
+                if (isValidStageFormat(primary.text)) return primary;
+                const fallback = await readWith(!primaryIsStageOne);
+                return isValidStageFormat(fallback.text) || fallback.text ? fallback : primary;
             };
 
             // 从设置中获取当前游戏模式，根据模式选择识别策略
@@ -932,16 +936,16 @@ class TftOperator {
                     const stageType = parseStageStringToEnum(clockText);
                     if (stageType !== GameStageType.UNKNOWN) {
                         this.touchStageCache(clockText);
-                        return { type: stageType, stageText: clockText };
+                        return { type: stageType, stageText: clockText, source: 'clockwork' };
                     }
                     // 解析失败时，返回 PVP 类型（发条鸟模式全程都是战斗）
-                    return { type: GameStageType.PVP, stageText: clockText };
+                    return { type: GameStageType.PVP, stageText: clockText, source: 'clockwork' };
                 }
 
                 // 发条鸟区域 OCR 识别失败，可能是过渡帧等临时情况
                 // 对局结束由客户端日志判断（见 GameRunningState），这里不做处理
                 const cached = this.useCachedStageOnFailure();
-                if (cached) return cached;
+                if (cached) return {...cached, source: 'clockwork'};
                 const now = Date.now();
                 const message = `[TftOperator] 发条鸟模式阶段识别失败: "${clockText ?? "null"}"。请检查：1. 云顶之弈是否为窗口化；2. 挂机期间是否手动改过窗口大小；3. 游戏窗口是否被其他窗口遮挡。`;
                 if (now - this.lastStageWarnAt > 10_000) {
@@ -950,24 +954,24 @@ class TftOperator {
                 } else {
                     logger.debug(message);
                 }
-                return { type: GameStageType.UNKNOWN, stageText: "" };
+                return { type: GameStageType.UNKNOWN, stageText: "", source: 'clockwork' };
             }
 
             // ============================================================
             // 经典/排位模式：标准识别流程
             // ============================================================
-            // 1. 多区域 + 多预处理尝试
-            let stageText = await readStageText();
+            // 1. 按上一阶段选择 1-x / 2-x+ 小区域，并做缺位重建
+            let stageRead = await readStageText();
 
             // 2. 仍然失败时稍等一帧再试一次：升级弹窗/动画经常只遮挡很短时间
-            if (!isValidStageFormat(stageText)) {
+            if (!isValidStageFormat(stageRead.text)) {
                 await sleep(180);
-                stageText = await readStageText();
+                stageRead = await readStageText();
             }
 
             // 3. 仍然失败时尝试把游戏切回前台再读。
             //    截屏抓的是屏幕像素，游戏被其他窗口盖住时必然读不到；限流避免反复抢焦点。
-            if (!isValidStageFormat(stageText)) {
+            if (!isValidStageFormat(stageRead.text)) {
                 const now = Date.now();
                 if (now - this.lastForegroundRetryAt > 10_000) {
                     this.lastForegroundRetryAt = now;
@@ -975,7 +979,7 @@ class TftOperator {
                         logger.warn("[TftOperator] 阶段识别失败，尝试把云顶之弈切回前台后重读");
                         await tftWindowLocator.ensureForeground();
                         await sleep(250);
-                        stageText = await readStageText();
+                        stageRead = await readStageText();
                     } catch (error) {
                         logger.debug(
                             `[TftOperator] 切回游戏窗口失败: ${error instanceof Error ? error.message : error}`
@@ -983,6 +987,7 @@ class TftOperator {
                     }
                 }
             }
+            const stageText = stageRead.text;
 
             // 4. 解析阶段字符串
             const stageType = parseStageStringToEnum(stageText);
@@ -994,7 +999,9 @@ class TftOperator {
             } else {
                 // 短暂 OCR 失败（动画、弹窗、鼠标悬停）沿用上一阶段，避免阶段监视器漏帧
                 const cached = this.useCachedStageOnFailure();
-                if (cached) return cached;
+                if (cached) {
+                    return {...cached, source: this.lastValidStageText.startsWith('1-') ? 'classic-1x' : 'classic-2x'};
+                }
 
                 // 真正识别失败时也限流，避免每秒刷屏
                 const now = Date.now();
@@ -1008,10 +1015,15 @@ class TftOperator {
                 }
             }
 
-            return { type: stageType, stageText: stageText || "" };
+            return { type: stageType, stageText: stageText || "", source: stageRead.source };
         } catch (e: any) {
             logger.error(`[TftOperator] 阶段识别异常: ${e.message}`);
-            return { type: GameStageType.UNKNOWN, stageText: "" };
+            return {
+                type: GameStageType.UNKNOWN, stageText: "",
+                source: this.activeMode === TFTMode.CLOCKWORK_TRAILS
+                    ? 'clockwork'
+                    : this.lastValidStageText.startsWith('1-') ? 'classic-1x' : 'classic-2x',
+            };
         }
     }
 
@@ -1879,17 +1891,17 @@ class TftOperator {
             {
                 name: "clockwork_stage",      // 发条鸟模式区域
                 getRegion: () => this.getClockworkTrialsRegion(),
-                description: "发条鸟模式",
+                description: "发条鸟阶段（识别实际使用）",
             },
             {
-                name: "normal_stage",         // 标准阶段区域 (2-1, 3-5 等)
+                name: "normal_stage",         // 2-x 起，7 局，文字靠左
                 getRegion: () => this.getStageAbsoluteRegion(false),
-                description: "标准模式",
+                description: "2-x 起阶段（7局，文字靠左，识别实际使用）",
             },
             {
-                name: "stage1_stage",         // 第一阶段区域 (UI 位置略有不同)
+                name: "stage1_stage",         // 1-x，4 局，文字靠右
                 getRegion: () => this.getStageAbsoluteRegion(true),
-                description: "第一阶段",
+                description: "1-x 阶段（4局，文字靠右，识别实际使用）",
             },
         ];
 

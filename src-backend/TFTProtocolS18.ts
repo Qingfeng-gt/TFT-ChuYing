@@ -584,15 +584,17 @@ export const sharedDraftPoint = { x: 640, y: 380 }
 // ============================================================================
 
 //  顶部阶段文字的位置随回合图标数量变化，分三种情况（文字高度都是 y 7-16）
-//  第一阶段（"1-3" 文字 x 551-569）
+//  第一阶段（1-x，只有 4 局，回合图标少，阶段文字靠右）
+//  S19 实测文字约 x537-567、y4-18；区域避开左侧小小英雄头像和右侧回合图标。
 export const gameStageDisplayStageOne = {
-    leftTop: { x: 548, y: 4 },
-    rightBottom: { x: 575, y: 20 }
+    leftTop: { x: 530, y: 2 },
+    rightBottom: { x: 576, y: 22 }
 }
-//  从 2-1 开始（S19 调试点位实测；"2-6" 文字在 x≈555-573，区域按调试点位留边）
+//  从 2-x 开始（7 局，回合图标多，阶段文字整体靠左）
+//  S19 实测文字约 x511-532、y4-18；区域避开左侧小小英雄头像。
 export const gameStageDisplayNormal = {
-    leftTop: { x: 546, y: 2 },
-    rightBottom: { x: 582, y: 21 }
+    leftTop: { x: 507, y: 2 },
+    rightBottom: { x: 542, y: 22 }
 }
 //  发条鸟（"1-1" 文字 x 477-493；一个大阶段有 10 场，会出现 "x-10"，右侧多留空间）
 export const gameStageDisplayTheClockworkTrails = {
