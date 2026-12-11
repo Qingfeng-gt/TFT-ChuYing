@@ -23,6 +23,8 @@ import {
     fightBoardSlotPoint,
     fightBoardSlotRegion,
     gameStageDisplayNormal,
+    gameStageDisplayStageOne,
+    gameStageDisplayTheClockworkTrails,
     hexRefreshButtonRegions,
     hexRefreshCountRegions,
     hexRefreshSlot,
@@ -201,7 +203,7 @@ export const DEBUG_REGION_GROUPS: DebugRegionGroup[] = [
     {
         id: "hud",
         label: "HUD / 阶段文字",
-        description: "等级、金币、连胜、玩家血量、阶段和战斗/备战文字；普通模式",
+        description: "等级、金币、连胜、玩家血量、阶段和战斗/备战文字；1-x 与 2-x+ 阶段文字分两块小区域",
         color: "#4db6ac",
         rects: [
             makeRect("hud:level", "等级", levelRegion),
@@ -209,7 +211,8 @@ export const DEBUG_REGION_GROUPS: DebugRegionGroup[] = [
             makeRect("hud:streakIcon", "连胜图标", streakIconRegion),
             makeRect("hud:streakCount", "连胜次数", streakCountRegion),
             makeRect("hud:playerHp", "玩家血量条", playerHpStripRegion),
-            makeRect("hud:stage", "阶段文字", gameStageDisplayNormal),
+            makeRect("hud:stage", "阶段文字(2-x+，靠左)", gameStageDisplayNormal),
+            makeRect("hud:stage1x", "阶段文字(1-x，靠右)", gameStageDisplayStageOne),
             makeRect("hud:combatPhase", "战斗/备战文字", combatPhaseTextRegion),
         ],
         points: [makePoint("hud:showRank", "显示排名按钮", playerHpStripRegion.showTop)],
@@ -217,13 +220,14 @@ export const DEBUG_REGION_GROUPS: DebugRegionGroup[] = [
     {
         id: "hud-clockwork",
         label: "HUD（发条鸟）",
-        description: "发条鸟模式的等级、金币和连胜位置",
+        description: "发条鸟模式的等级、金币、连胜和阶段文字位置",
         color: "#4db6ac",
         rects: [
             makeRect("hud:levelClockwork", "等级(发条鸟)", levelRegionClockwork),
             makeRect("hud:coinClockwork", "金币(发条鸟)", coinRegionClockwork),
             makeRect("hud:streakIconClockwork", "连胜图标(发条鸟)", streakIconRegionClockwork),
             makeRect("hud:streakCountClockwork", "连胜次数(发条鸟)", streakCountRegionClockwork),
+            makeRect("hud:stageClockwork", "阶段文字(发条鸟)", gameStageDisplayTheClockworkTrails),
         ],
         points: [],
     },

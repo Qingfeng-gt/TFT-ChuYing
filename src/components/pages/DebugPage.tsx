@@ -844,6 +844,12 @@ const DebugRegionViewer = () => {
                                 显示名称
                             </label>
                         </ToolRow>
+                        {activeGroup.id === 'hud' && (
+                            <HintText>
+                                经典/排位阶段文字会随回合数移动：1-x 只有 4 局，文字靠右；2-x 起变成 7 局，文字靠左。
+                                识别会按上一可信阶段自动选择对应小区域，两块可以分别编辑；发条鸟阶段在「HUD（发条鸟）」分类里。
+                            </HintText>
+                        )}
                         <ZoomBar>
                             <span style={{ whiteSpace: 'nowrap' }}>缩放 {Math.round(zoom * 100)}%</span>
                             <input
@@ -1248,7 +1254,10 @@ const DebugPage = () => {
                             const result = await window.tft.getStageInfo();
                             console.log('[阶段信息]', result);
                             if (result && result.stageText) {
-                                toast.success(`当前阶段: ${result.stageText} (类型: ${result.type})`);
+                                const source = result.source === 'clockwork' ? '发条鸟区域'
+                                    : result.source === 'classic-1x' ? '1-x 靠右区域'
+                                    : result.source === 'classic-2x' ? '2-x+ 靠左区域' : '未知区域';
+                                toast.success(`当前阶段: ${result.stageText} (类型: ${result.type}，${source})`);
                             } else {
                                 toast.warning('未检测到阶段信息');
                             }
