@@ -91,6 +91,7 @@ export class GameRunningState implements IState {
             logger.startGameLog({mode: currentMode, brain: hexService.runBrain, startedAt: new Date().toISOString(), diagnostics}, diagnostics);
             const logPath = logger.getActiveGameLogPath();
             if (logPath) logger.info(`[GameRunningState] 本局日志文件: ${logPath}`);
+            if (diagnostics) logger.info('[GameRunningState] 对局异常自动截图已开启（每局最多 40 张，至少间隔 2 秒）');
         }
 
         logger.info("[GameRunningState] 进入游戏运行状态");

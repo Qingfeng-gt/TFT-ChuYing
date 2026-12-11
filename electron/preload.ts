@@ -281,6 +281,19 @@ export interface DebugScreenshotState {
 /** TFT 窗口截图结果 */
 export type DebugScreenshotResult = { data?: TftWindowCaptureResult; error?: string };
 
+/** 调试页区域可视化读取的最新截图 */
+export type DebugLatestScreenshotResult = {
+    dataUrl?: string;
+    fileName?: string;
+    filePath?: string;
+    error?: string;
+};
+
+/** 某个赛季的识别区域配置读取结果 */
+export type RegionProfileReadResult = { data?: unknown | null; error?: string };
+/** 某个赛季的识别区域配置保存结果 */
+export type RegionProfileSaveResult = { data?: string; error?: string };
+
 // debugToolsApi: 调试工具（仅开发版可用）
 const debugToolsApi = {
     /** 获取 TFT 窗口截图工具的状态 */
@@ -292,6 +305,17 @@ const debugToolsApi = {
     captureTftWindow: (): Promise<DebugScreenshotResult> => ipcRenderer.invoke(IpcChannel.DEBUG_SCREENSHOT_CAPTURE),
     /** 在资源管理器中打开截图保存目录 */
     openScreenshotDir: (): Promise<{ data?: string; error?: string }> => ipcRenderer.invoke(IpcChannel.DEBUG_SCREENSHOT_OPEN_DIR),
+    /** 读取截图目录里最新的一张 PNG，用于调试页叠加识别区域 */
+    getLatestScreenshot: (): Promise<DebugLatestScreenshotResult> => ipcRenderer.invoke(IpcChannel.DEBUG_SCREENSHOT_LATEST),
+    /** 读取某个赛季的识别区域配置；未保存过时 data 为 null */
+    readRegionProfile: (season: string): Promise<RegionProfileReadResult> =>
+        ipcRenderer.invoke(IpcChannel.REGION_PROFILE_READ, season),
+    /** 保存某个赛季的识别区域配置 */
+    saveRegionProfile: (season: string, profile: unknown): Promise<RegionProfileSaveResult> =>
+        ipcRenderer.invoke(IpcChannel.REGION_PROFILE_SAVE, season, profile),
+    /** 打开区域配置目录 */
+    openRegionProfileDir: (): Promise<{ data?: string; error?: string }> =>
+        ipcRenderer.invoke(IpcChannel.REGION_PROFILE_OPEN_DIR),
     /**
      * 监听快捷键截图完成事件
      * @param callback 回调函数，参数为截图结果

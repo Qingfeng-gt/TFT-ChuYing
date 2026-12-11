@@ -1149,7 +1149,7 @@ const SettingsPage = () => {
                     <SettingInfo>
                         <SettingText>
                             <h3>对局异常自动截图</h3>
-                            <p>默认关闭。下一局起，在识别失败或操作未确认时截取前台游戏画面，按时间戳存到本局日志文件夹，不上传。</p>
+                            <p>默认关闭。下一局起，在识别失败或操作未确认时截取前台游戏画面，按时间戳存到本局日志文件夹，不上传。日志模式（简略/详细）不影响截图；每局最多 40 张，至少间隔 2 秒。</p>
                         </SettingText>
                     </SettingInfo>
                     <ToggleSwitch onClick={handleToggleDebugGameScreenshots}>

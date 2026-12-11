@@ -85,6 +85,8 @@ import {debounce} from "../src-backend/utils/HelperTools.ts";
 import {is, optimizer} from "@electron-toolkit/utils";
 // import {lineupLoader} from "../src-backend/lineup";  // 移至动态导入
 import {TFT_16_CHESS_DATA, TFTMode} from "../src-backend/TFTProtocol";  // 导入棋子数据
+import {getSeasonIdByMode} from "../src-backend/TFTInfo/SeasonRegistry.ts";
+import {applyRegionProfile, readRegionGroupsFromProfile, resetRegionTargets} from "../src-backend/tft/recognition/RegionCatalog.ts";
 import {analyticsManager} from "../src-backend/utils/AnalyticsManager";  // Google Analytics 数据统计
 import {registerOverlayCallbacks} from "../src-backend/utils/OverlayBridge";  // 浮窗桥接（后端 → 主进程）
 // import {globalHotkeyManager} from "../src-backend/utils/GlobalHotkeyManager.ts";  // 移至动态导入
@@ -181,6 +183,7 @@ function registerToggleHotkey(accelerator: string): boolean {
             win?.webContents.send(IpcChannel.HEX_TOGGLE_TRIGGERED, false);
         } else {
             // 启动失败（例如 AI 接管缺少 API Key / 阵容）时不切换前端状态
+            applyDebugRegionProfile();
             const started = await hexService.start();
             if (started) win?.webContents.send(IpcChannel.HEX_TOGGLE_TRIGGERED, true);
         }
@@ -237,6 +240,44 @@ let currentDebugScreenshotHotkey: string | null = null;
 /** TFT 窗口截图的保存目录（和其他调试截图一样放在 public/resources/debug 下） */
 function getDebugScreenshotDir(): string {
     return path.join(process.env.VITE_PUBLIC || ".", "resources/debug/tft_window_snapshots");
+}
+
+/** 按赛季保存的识别区域配置目录（放在用户数据目录，不随安装包覆盖） */
+function getRegionProfileDir(): string {
+    return path.join(app.getPath("userData"), "region-profiles");
+}
+
+/** 校验赛季标识，避免把任意字符串拼进文件路径 */
+function safeRegionSeason(season: unknown): string | null {
+    return typeof season === "string" && /^[A-Za-z0-9_-]{1,20}$/.test(season) ? season : null;
+}
+
+/**
+ * 开始挂机前应用当前赛季的调试点位。
+ * @description 没有保存过或格式无效时恢复内置默认，避免上一次的修改残留。
+ */
+function applyDebugRegionProfile(): void {
+    const mode = (settingsStore.get("tftMode") as TFTMode | undefined) ?? TFTMode.NORMAL;
+    const season = getSeasonIdByMode(mode);
+    resetRegionTargets();
+    const file = path.join(getRegionProfileDir(), `${season}.json`);
+    try {
+        if (!fs.existsSync(file)) {
+            logger.info(`[Main] 未找到 ${season} 调试点位，使用内置默认`);
+            return;
+        }
+        const raw: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+        const groups = readRegionGroupsFromProfile(raw);
+        if (!groups) {
+            logger.warn(`[Main] ${season} 调试点位格式无效，使用内置默认`);
+            return;
+        }
+        const {applied, skipped} = applyRegionProfile(groups);
+        logger.info(`[Main] 已应用 ${season} 调试点位 ${applied} 个，跳过 ${skipped} 个`);
+    } catch (e: any) {
+        resetRegionTargets();
+        logger.warn(`[Main] 应用 ${season} 调试点位失败，使用内置默认: ${e.message}`);
+    }
 }
 
 /**
@@ -775,8 +816,11 @@ function registerHandler() {
     ipcMain.handle(IpcChannel.CONFIG_BACKUP, async (_event) => GameConfigHelper.backup())
     ipcMain.handle(IpcChannel.CONFIG_RESTORE, async (_event) => GameConfigHelper.restore())
     //  海克斯核心科技
-    ipcMain.handle(IpcChannel.HEX_START, async (_event, options?: {brain?: 'legacy' | 'ai'}) =>
-        aiLab?.active ? false : hexService.start(options))
+    ipcMain.handle(IpcChannel.HEX_START, async (_event, options?: {brain?: 'legacy' | 'ai'}) => {
+        if (aiLab?.active) return false;
+        if (!hexService.isRunning) applyDebugRegionProfile();
+        return hexService.start(options);
+    })
     ipcMain.handle(IpcChannel.HEX_STOP, async (_event) => hexService.stop())
     ipcMain.handle(IpcChannel.HEX_GET_STATUS, async (_event) => hexService.isRunning)
     //  TFT相关操作
@@ -1056,6 +1100,69 @@ function registerHandler() {
         const dir = getDebugScreenshotDir();
         fs.mkdirSync(dir, { recursive: true });
         // shell.openPath 成功时返回空字符串，失败时返回错误信息
+        const error = await shell.openPath(dir);
+        return error ? { error } : { data: dir };
+    });
+
+    // 读取最新一张 TFT 截图，供调试页叠加识别区域。只读固定截图目录，不接受任意路径。
+    ipcMain.handle(IpcChannel.DEBUG_SCREENSHOT_LATEST, async () => {
+        const dir = getDebugScreenshotDir();
+        try {
+            const files = fs.readdirSync(dir)
+                .filter(name => /\.png$/i.test(name))
+                .map(name => ({ name, mtime: fs.statSync(path.join(dir, name)).mtimeMs }))
+                .sort((a, b) => b.mtime - a.mtime);
+            if (files.length === 0) return { error: `截图目录为空：${dir}` };
+            const filePath = path.join(dir, files[0].name);
+            const buffer = fs.readFileSync(filePath);
+            return {
+                dataUrl: `data:image/png;base64,${buffer.toString("base64")}`,
+                fileName: files[0].name,
+                filePath,
+            };
+        } catch (e: any) {
+            return { error: `读取最新截图失败: ${e.message}` };
+        }
+    });
+
+    // 读取某个赛季的识别区域配置；没有保存过时返回 null，由渲染层使用内置默认值。
+    ipcMain.handle(IpcChannel.REGION_PROFILE_READ, async (_event, season: unknown) => {
+        const safe = safeRegionSeason(season);
+        if (!safe) return { error: "赛季标识无效" };
+        const file = path.join(getRegionProfileDir(), `${safe}.json`);
+        try {
+            if (!fs.existsSync(file)) return { data: null };
+            const text = fs.readFileSync(file, "utf8");
+            if (text.length > 2 * 1024 * 1024) return { error: "区域配置过大" };
+            return { data: JSON.parse(text) };
+        } catch (e: any) {
+            return { error: `读取 ${safe} 区域配置失败: ${e.message}` };
+        }
+    });
+
+    // 保存某个赛季的识别区域配置（整体覆盖）
+    ipcMain.handle(IpcChannel.REGION_PROFILE_SAVE, async (_event, season: unknown, profile: unknown) => {
+        const safe = safeRegionSeason(season);
+        if (!safe) return { error: "赛季标识无效" };
+        if (!profile || typeof profile !== "object" || !Array.isArray((profile as { groups?: unknown }).groups)) {
+            return { error: "区域配置格式无效" };
+        }
+        try {
+            const text = JSON.stringify(profile, null, 2);
+            if (text.length > 2 * 1024 * 1024) return { error: "区域配置过大" };
+            const dir = getRegionProfileDir();
+            fs.mkdirSync(dir, { recursive: true });
+            const file = path.join(dir, `${safe}.json`);
+            fs.writeFileSync(file, text, "utf8");
+            return { data: file };
+        } catch (e: any) {
+            return { error: `保存 ${safe} 区域配置失败: ${e.message}` };
+        }
+    });
+
+    ipcMain.handle(IpcChannel.REGION_PROFILE_OPEN_DIR, async () => {
+        const dir = getRegionProfileDir();
+        fs.mkdirSync(dir, { recursive: true });
         const error = await shell.openPath(dir);
         return error ? { error } : { data: dir };
     });

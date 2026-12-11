@@ -108,6 +108,10 @@ export enum IpcChannel {
     DEBUG_SCREENSHOT_SET_HOTKEY_ENABLED = 'debug-screenshot-set-hotkey-enabled',    // 开关截图快捷键
     DEBUG_SCREENSHOT_CAPTURE = 'debug-screenshot-capture',                          // 立即截一张 TFT 窗口
     DEBUG_SCREENSHOT_OPEN_DIR = 'debug-screenshot-open-dir',                        // 打开截图保存目录
+    DEBUG_SCREENSHOT_LATEST = 'debug-screenshot-latest',                            // 读取最新一张截图（调试区域可视化）
+    REGION_PROFILE_READ = 'region-profile-read',                                    // 读取某个赛季的区域配置
+    REGION_PROFILE_SAVE = 'region-profile-save',                                    // 保存某个赛季的区域配置
+    REGION_PROFILE_OPEN_DIR = 'region-profile-open-dir',                            // 打开区域配置目录
     DEBUG_SCREENSHOT_TAKEN = 'debug-screenshot-taken',                              // 快捷键截图完成事件（主进程 -> 渲染进程）
     // 云顶之弈窗口状态（开始挂机前检查是否为窗口化）
     TFT_GET_WINDOW_MODE = 'tft-get-window-mode',

@@ -208,8 +208,22 @@ class Logger {
         const diagnostics = this.gameDiagnostics;
         const file = this.gameLogFilePath;
         const now = new Date();
-        if (!file || !diagnostics || diagnostics.busy || diagnostics.count >= Logger.MAX_GAME_SCREENSHOTS ||
-            now.getTime() - diagnostics.lastAt < Logger.GAME_SCREENSHOT_INTERVAL_MS) return;
+        if (!file || !diagnostics) {
+            this.debug(`[对局调试] 跳过截图 (${reason}): 本局没有开启异常截图诊断`);
+            return;
+        }
+        if (diagnostics.busy) {
+            this.debug(`[对局调试] 跳过截图 (${reason}): 上一张截图仍在保存`);
+            return;
+        }
+        if (diagnostics.count >= Logger.MAX_GAME_SCREENSHOTS) {
+            this.debug(`[对局调试] 跳过截图 (${reason}): 本局已达到 ${Logger.MAX_GAME_SCREENSHOTS} 张上限`);
+            return;
+        }
+        if (now.getTime() - diagnostics.lastAt < Logger.GAME_SCREENSHOT_INTERVAL_MS) {
+            this.debug(`[对局调试] 跳过截图 (${reason}): 距上一张不足 ${Logger.GAME_SCREENSHOT_INTERVAL_MS}ms`);
+            return;
+        }
         diagnostics.lastAt = now.getTime();
         diagnostics.busy = true;
         const slug = reason.replace(/[^\w-]/g, '-').slice(0, 60) || 'failure';

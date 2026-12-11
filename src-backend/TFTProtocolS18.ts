@@ -105,7 +105,7 @@ export const shopLockPointClockwork = { x: shopLockPoint.x + CLOCKWORK_HUD_OFFSE
 //  右侧玩家列表的血量区域（S19 1280x720 实测：HP 数字和头像左缘）
 export const playerHpStripRegion = {
     showTop: { x: 1264, y: 96 }, //点击显示排名按钮
-    leftTop: { x: 1175, y: 110 },
+    leftTop: { x: 1154, y: 110 },
     rightBottom: { x: 1240, y: 540 },
 }
 
@@ -157,7 +157,7 @@ export const shopSlotNameRegionsClockwork = shiftRegionsX(shopSlotNameRegions, C
 //  面板上会随棋子变化的部分（星级、原画、名字、血量、装备），用来判断面板有没有刷新
 export const detailPanelRegion = {
     leftTop: { x: 1120, y: 124 },
-    rightBottom: { x: 1272, y: 404 },
+    rightBottom: { x: 1280, y: 404 },
 }
 //  英雄名字 region（"洛" 文字 x 1128-1137, y 235-245），尺寸必须与 shopSlotNameRegions 一致以复用名字模板
 export const detailChampionNameRegion = {
@@ -296,6 +296,14 @@ const UNIT_BODY_OFFSET_Y = 15;
 export const fightBoardUnitPoint = Object.fromEntries(
     Object.entries(fightBoardSlotPoint).map(([slot, point]) => [slot, { x: point.x, y: point.y - UNIT_BODY_OFFSET_Y }])
 ) as Record<keyof typeof fightBoardSlotPoint, { x: number; y: number }>;
+
+/** 棋盘点击点被调试点位覆盖后，同步更新棋子身体中间点 */
+export const syncFightBoardUnitPoints = (): void => {
+    for (const slot of Object.keys(fightBoardSlotPoint) as (keyof typeof fightBoardSlotPoint)[]) {
+        fightBoardUnitPoint[slot].x = fightBoardSlotPoint[slot].x;
+        fightBoardUnitPoint[slot].y = fightBoardSlotPoint[slot].y - UNIT_BODY_OFFSET_Y;
+    }
+};
 //  己方棋子头顶的血条，用来判断棋盘、备战席的格子上有没有棋子
 //  不能比对格子的画面：高的棋子（如人马）会盖住上一排的格子，空格子会被当成有棋子。
 //  血条固定 42x3、纯绿色（实测 R 9-11 / G 189-211 / B 9-11），与棋子、星级、棋盘皮肤无关；小小英雄的血条宽 68、颜色不同，敌方是红色。
@@ -541,30 +549,31 @@ export const hexSlot = {   //  x+=273
     SLOT_2: { x: 640, y: 380 },
     SLOT_3: { x: 913, y: 380 },
 }
-//  海克斯三选一的名称文字区域（S18 1280x720 实测；标题是卡片中央的白色粗体）
+//  海克斯三选一的名称文字区域（S19 1280x720 调试点位实测；标题是卡片中央的白色粗体）
 export const hexSlotNameRegions = {
-    SLOT_1: { leftTop: { x: 300, y: 342 }, rightBottom: { x: 440, y: 374 } },
-    SLOT_2: { leftTop: { x: 560, y: 342 }, rightBottom: { x: 720, y: 374 } },
-    SLOT_3: { leftTop: { x: 830, y: 342 }, rightBottom: { x: 1000, y: 374 } },
+    SLOT_1: { leftTop: { x: 268, y: 345 }, rightBottom: { x: 441, y: 377 } },
+    SLOT_2: { leftTop: { x: 555, y: 345 }, rightBottom: { x: 727, y: 377 } },
+    SLOT_3: { leftTop: { x: 842, y: 346 }, rightBottom: { x: 1013, y: 378 } },
 }
-//  三选一卡片下方的刷新按钮
+//  三选一卡片下方的刷新按钮（S19 1280x720 截图实测；三个按钮宽度略有差异，
+//  右槽按钮整体比卡片中心偏右约 14px，旧区域会漏掉右侧金边）
 export const hexRefreshSlot = {
-    SLOT_1: { x: 367, y: 570 },
-    SLOT_2: { x: 640, y: 570 },
-    SLOT_3: { x: 913, y: 570 },
+    SLOT_1: { x: 355, y: 584 },
+    SLOT_2: { x: 640, y: 584 },
+    SLOT_3: { x: 925, y: 585 },
 }
 //  刷新按钮的完整区域（用于按颜色判断“有没有刷新机会”；
 //  有次数时按钮是金色/黄色，次数用完会变暗）
 export const hexRefreshButtonRegions = {
-    SLOT_1: { leftTop: { x: 330, y: 552 }, rightBottom: { x: 405, y: 590 } },
-    SLOT_2: { leftTop: { x: 603, y: 552 }, rightBottom: { x: 678, y: 590 } },
-    SLOT_3: { leftTop: { x: 876, y: 552 }, rightBottom: { x: 951, y: 590 } },
+    SLOT_1: { leftTop: { x: 316, y: 561 }, rightBottom: { x: 394, y: 606 } },
+    SLOT_2: { leftTop: { x: 600, y: 561 }, rightBottom: { x: 680, y: 606 } },
+    SLOT_3: { leftTop: { x: 890, y: 564 }, rightBottom: { x: 960, y: 606 } },
 }
-//  刷新按钮右下角的剩余次数（S18 1280x720 实测）
+//  刷新按钮右下角的剩余次数（S19 1280x720 调试点位实测）
 export const hexRefreshCountRegions = {
-    SLOT_1: { leftTop: { x: 368, y: 560 }, rightBottom: { x: 396, y: 588 } },
-    SLOT_2: { leftTop: { x: 641, y: 560 }, rightBottom: { x: 669, y: 588 } },
-    SLOT_3: { leftTop: { x: 914, y: 560 }, rightBottom: { x: 942, y: 588 } },
+    SLOT_1: { leftTop: { x: 364, y: 579 }, rightBottom: { x: 392, y: 607 } },
+    SLOT_2: { leftTop: { x: 652, y: 579 }, rightBottom: { x: 680, y: 607 } },
+    SLOT_3: { leftTop: { x: 933, y: 575 }, rightBottom: { x: 961, y: 603 } },
 }
 
 //  选秀站位：环形选秀区离自己（屏幕下方）最近的棋子位置
@@ -580,10 +589,10 @@ export const gameStageDisplayStageOne = {
     leftTop: { x: 548, y: 4 },
     rightBottom: { x: 575, y: 20 }
 }
-//  从 2-1 开始（"2-6" 文字 x 513-532）
+//  从 2-1 开始（S19 调试点位实测；"2-6" 文字在 x≈555-573，区域按调试点位留边）
 export const gameStageDisplayNormal = {
-    leftTop: { x: 510, y: 4 },
-    rightBottom: { x: 538, y: 20 }
+    leftTop: { x: 546, y: 2 },
+    rightBottom: { x: 582, y: 21 }
 }
 //  发条鸟（"1-1" 文字 x 477-493；一个大阶段有 10 场，会出现 "x-10"，右侧多留空间）
 export const gameStageDisplayTheClockworkTrails = {
@@ -674,10 +683,10 @@ export const lootRegion = {
 
 //  法球点击的可达区域。精确点球心或棋盘内的点可能点到棋子/地形上，
 //  所以沿"小小英雄 -> 法球"的延长线点到棋盘外的空地，让小小英雄走过去顺路捡球。
-//  这里只限制在客户区上半部分，避开备战席（y≈486 起）、商店（y≈618 起）和右侧玩家列表（x≈1175 起）。
+//  范围由 S19 调试点位实测。
 export const lootClickRegion = {
-    leftTop: { x: 40, y: 24 },
-    rightBottom: { x: 1120, y: 480 }
+    leftTop: { x: 147, y: 43 },
+    rightBottom: { x: 1054, y: 579 }
 }
 
 /**
