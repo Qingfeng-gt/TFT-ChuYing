@@ -3,7 +3,7 @@ import './user-data-migration.ts';
 import {app, BrowserWindow, ipcMain, shell, net, dialog, screen} from 'electron'
 import { registerAiIpc } from './ai-ipc';
 import { registerDataCollectionIpc } from './collector-ipc';
-import { registerLabelingIpc } from './labeling-ipc';
+import { registerNativeTestIpc } from './native-test-ipc';
 import 'source-map-support/register';
 import path from "path";
 import fs from "fs";
@@ -687,7 +687,7 @@ app.whenReady().then(async () => {
 
     aiLab = registerAiIpc(() => win, () => hexService.isRunning || pendingLegacyDebug > 0);
     dataCollection = registerDataCollectionIpc(() => win);
-    registerLabelingIpc();
+    registerNativeTestIpc(() => win);
     createWindow()  //  创建窗口
     init()  //  执行LCU相关函数
     registerHandler()

@@ -110,8 +110,6 @@ node scripts/dataset/export.mjs "D:\path\to\collected" "D:\path\to\export"
 - `items/<装备名>/`：装备图标裁图；
 - `index.jsonl`：每张图的来源、帧、槽位、身份、星级。
 
-如果自动标签不够用，可以打开侧边栏「数据标注」页人工确认 / 修正身份和星级，导出后再训练。见 [数据标注文档](LABELING.md)。
-
 要把英雄和装备拆成独立的训练 / 验证 / 测试目录：
 
 ```powershell

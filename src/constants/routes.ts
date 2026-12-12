@@ -10,6 +10,6 @@ export enum RoutePath {
     HOME = '/',
     LINEUPS = '/lineups',
     DEBUG = '/debug',
-    LABELS = '/labels',
+    NATIVE_TEST = '/native-test',
     SETTINGS = '/settings',
 }

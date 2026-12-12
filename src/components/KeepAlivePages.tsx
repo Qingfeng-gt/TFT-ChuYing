@@ -7,7 +7,7 @@ import {PageActiveContext} from "../hooks/usePageActive";
 
 // 懒加载：第一次进入某个页面时才加载它的代码
 const DebugPage = lazy(() => import('./pages/DebugPage'));
-const LabelingPage = lazy(() => import('./pages/LabelingPage'));
+const NativeTestPage = lazy(() => import('./pages/NativeTestPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const LineupsPage = lazy(() => import('./pages/LineupsPage')); // 阵容搭配页面
 
@@ -25,7 +25,7 @@ const PAGES: { path: RoutePath; element: ReactElement }[] = [
     { path: RoutePath.HOME, element: <HomePage/> },
     { path: RoutePath.LINEUPS, element: <LineupsPage/> },
     { path: RoutePath.DEBUG, element: <DebugPage/> },
-    { path: RoutePath.LABELS, element: <LabelingPage/> },
+    { path: RoutePath.NATIVE_TEST, element: <NativeTestPage/> },
     { path: RoutePath.SETTINGS, element: <SettingsPage/> },
 ];
 

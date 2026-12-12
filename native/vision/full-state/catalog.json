@@ -1,0 +1,2097 @@
+{
+  "champions": [
+    {
+      "name": "伊莉丝",
+      "id": "DA_Elise19",
+      "cost": 1,
+      "traits": [
+        "离子火花",
+        "主唱"
+      ]
+    },
+    {
+      "name": "纳尔",
+      "id": "DA_Gnar19",
+      "cost": 1,
+      "traits": [
+        "五杀乐队",
+        "花式射手"
+      ]
+    },
+    {
+      "name": "卡特琳娜",
+      "id": "DA_Katarina19",
+      "cost": 1,
+      "traits": [
+        "古典乐",
+        "舞者"
+      ]
+    },
+    {
+      "name": "凯隐",
+      "id": "DA_Kayn19",
+      "cost": 1,
+      "traits": [
+        "心之钢",
+        "舞者"
+      ]
+    },
+    {
+      "name": "凯南",
+      "id": "DA_Kennen19",
+      "cost": 1,
+      "traits": [
+        "真实伤害",
+        "护卫"
+      ]
+    },
+    {
+      "name": "可酷伯",
+      "id": "DA_Kobuko19",
+      "cost": 1,
+      "traits": [
+        "高能流行",
+        "主唱"
+      ]
+    },
+    {
+      "name": "莉莉娅",
+      "id": "DA_Lillia19",
+      "cost": 1,
+      "traits": [
+        "K/DA",
+        "护卫"
+      ]
+    },
+    {
+      "name": "妮蔻",
+      "id": "DA_Neeko19",
+      "cost": 1,
+      "traits": [
+        "K/DA",
+        "安可",
+        "天才"
+      ]
+    },
+    {
+      "name": "奥拉夫",
+      "id": "DA_Olaf19",
+      "cost": 1,
+      "traits": [
+        "五杀乐队",
+        "摇滚恶魔",
+        "主宰"
+      ]
+    },
+    {
+      "name": "瑟提",
+      "id": "DA_Sett19",
+      "cost": 1,
+      "traits": [
+        "心之钢",
+        "主唱"
+      ]
+    },
+    {
+      "name": "塔里克",
+      "id": "DA_Taric19",
+      "cost": 1,
+      "traits": [
+        "海之歌",
+        "主宰"
+      ]
+    },
+    {
+      "name": "韦鲁斯",
+      "id": "DA_Varus19",
+      "cost": 1,
+      "traits": [
+        "摇滚恶魔",
+        "安可"
+      ]
+    },
+    {
+      "name": "芸阿娜",
+      "id": "DA_Yunara19",
+      "cost": 1,
+      "traits": [
+        "离子火花",
+        "迅击鼓手"
+      ]
+    },
+    {
+      "name": "吉格斯",
+      "id": "DA_Ziggs19",
+      "cost": 1,
+      "traits": [
+        "高能流行",
+        "法师",
+        "迅击鼓手"
+      ]
+    },
+    {
+      "name": "佐伊",
+      "id": "DA_Zoe19",
+      "cost": 1,
+      "traits": [
+        "海之歌",
+        "法师"
+      ]
+    },
+    {
+      "name": "安妮",
+      "id": "DA_Annie19",
+      "cost": 2,
+      "traits": [
+        "离子火花",
+        "法师",
+        "主宰"
+      ]
+    },
+    {
+      "name": "艾希",
+      "id": "DA_Ashe19",
+      "cost": 2,
+      "traits": [
+        "海之歌",
+        "迅击鼓手"
+      ]
+    },
+    {
+      "name": "卡蜜尔",
+      "id": "DA_Camille19",
+      "cost": 2,
+      "traits": [
+        "摇滚恶魔",
+        "舞者"
+      ]
+    },
+    {
+      "name": "伊泽瑞尔",
+      "id": "DA_Ezreal19",
+      "cost": 2,
+      "traits": [
+        "心之钢",
+        "安可"
+      ]
+    },
+    {
+      "name": "古拉加斯",
+      "id": "DA_Gragas19",
+      "cost": 2,
+      "traits": [
+        "K/DA",
+        "主宰"
+      ]
+    },
+    {
+      "name": "俄洛伊",
+      "id": "DA_Illaoi19",
+      "cost": 2,
+      "traits": [
+        "大触打击乐",
+        "主唱"
+      ]
+    },
+    {
+      "name": "贾克斯",
+      "id": "DA_Jax19",
+      "cost": 2,
+      "traits": [
+        "电子舞曲",
+        "护卫",
+        "迅击鼓手"
+      ]
+    },
+    {
+      "name": "卡尔萨斯",
+      "id": "DA_Karthus19",
+      "cost": 2,
+      "traits": [
+        "五杀乐队",
+        "法师"
+      ]
+    },
+    {
+      "name": "卢锡安",
+      "id": "DA_Lucian19",
+      "cost": 2,
+      "traits": [
+        "爵士乐",
+        "音乐制作人",
+        "安可"
+      ]
+    },
+    {
+      "name": "璐璐",
+      "id": "DA_Lulu19",
+      "cost": 2,
+      "traits": [
+        "高能流行",
+        "编舞师"
+      ]
+    },
+    {
+      "name": "拉克丝",
+      "id": "DA_Lux19",
+      "cost": 2,
+      "traits": [
+        "离子火花",
+        "天才"
+      ]
+    },
+    {
+      "name": "内瑟斯",
+      "id": "DA_Nasus19",
+      "cost": 2,
+      "traits": [
+        "古典乐",
+        "护卫"
+      ]
+    },
+    {
+      "name": "奇亚娜",
+      "id": "DA_Qiyana19",
+      "cost": 2,
+      "traits": [
+        "真实伤害",
+        "非主流"
+      ]
+    },
+    {
+      "name": "烈娜塔·戈拉斯克",
+      "id": "DA_RenataGlasc19",
+      "cost": 2,
+      "traits": [
+        "古典乐",
+        "编舞师"
+      ]
+    },
+    {
+      "name": "雷克顿",
+      "id": "DA_Renekton19",
+      "cost": 2,
+      "traits": [
+        "海之歌",
+        "主唱"
+      ]
+    },
+    {
+      "name": "莎弥拉",
+      "id": "DA_Samira19",
+      "cost": 2,
+      "traits": [
+        "古典乐",
+        "非主流",
+        "花式射手"
+      ]
+    },
+    {
+      "name": "萨勒芬妮",
+      "id": "DA_Seraphine19_Indie",
+      "cost": 2,
+      "traits": [
+        "独立音乐人"
+      ]
+    },
+    {
+      "name": "崔丝塔娜",
+      "id": "DA_Tristana19",
+      "cost": 2,
+      "traits": [
+        "高能流行",
+        "音乐制作人"
+      ]
+    },
+    {
+      "name": "阿木木",
+      "id": "DA_Amumu19",
+      "cost": 3,
+      "traits": [
+        "EMO"
+      ]
+    },
+    {
+      "name": "巴德",
+      "id": "DA_Bard19",
+      "cost": 3,
+      "traits": [
+        "爵士乐",
+        "迅击鼓手"
+      ]
+    },
+    {
+      "name": "布隆",
+      "id": "DA_Braum19",
+      "cost": 3,
+      "traits": [
+        "大触打击乐",
+        "主宰"
+      ]
+    },
+    {
+      "name": "贝蕾亚",
+      "id": "DA_Briar19",
+      "cost": 3,
+      "traits": [
+        "离子火花",
+        "舞者"
+      ]
+    },
+    {
+      "name": "德莱文",
+      "id": "DA_Draven19",
+      "cost": 3,
+      "traits": [
+        "大触打击乐",
+        "花式射手"
+      ]
+    },
+    {
+      "name": "艾克",
+      "id": "DA_Ekko19",
+      "cost": 3,
+      "traits": [
+        "真实伤害",
+        "主宰",
+        "天才"
+      ]
+    },
+    {
+      "name": "伊芙琳",
+      "id": "DA_Evelynn19",
+      "cost": 3,
+      "traits": [
+        "K/DA",
+        "非主流"
+      ]
+    },
+    {
+      "name": "加里奥",
+      "id": "DA_Galio19",
+      "cost": 3,
+      "traits": [
+        "爵士乐",
+        "主唱"
+      ]
+    },
+    {
+      "name": "卡莎",
+      "id": "DA_Kaisa19",
+      "cost": 3,
+      "traits": [
+        "K/DA",
+        "花式射手"
+      ]
+    },
+    {
+      "name": "奎桑提",
+      "id": "DA_KSante19",
+      "cost": 3,
+      "traits": [
+        "心之钢",
+        "护卫"
+      ]
+    },
+    {
+      "name": "玛尔扎哈",
+      "id": "DA_Malzahar19",
+      "cost": 3,
+      "traits": [
+        "作曲家",
+        "天才"
+      ]
+    },
+    {
+      "name": "赛娜",
+      "id": "DA_Senna19",
+      "cost": 3,
+      "traits": [
+        "真实伤害",
+        "音乐制作人"
+      ]
+    },
+    {
+      "name": "斯维因",
+      "id": "DA_Swain19",
+      "cost": 3,
+      "traits": [
+        "摇滚恶魔",
+        "法师",
+        "主唱"
+      ]
+    },
+    {
+      "name": "辛德拉",
+      "id": "DA_Syndra19",
+      "cost": 3,
+      "traits": [
+        "海之歌",
+        "编舞师"
+      ]
+    },
+    {
+      "name": "佛耶戈",
+      "id": "DA_Viego19",
+      "cost": 3,
+      "traits": [
+        "五杀乐队",
+        "编舞师",
+        "舞者"
+      ]
+    },
+    {
+      "name": "阿狸",
+      "id": "DA_19_Ahri",
+      "cost": 4,
+      "traits": [
+        "K/DA",
+        "编舞师"
+      ]
+    },
+    {
+      "name": "阿利斯塔",
+      "id": "DA_Alistar19",
+      "cost": 4,
+      "traits": [
+        "乡村音乐"
+      ]
+    },
+    {
+      "name": "拉露恩",
+      "id": "DA_Alune19",
+      "cost": 4,
+      "traits": [
+        "心之钢",
+        "经纪人",
+        "天才"
+      ]
+    },
+    {
+      "name": "阿萝拉",
+      "id": "DA_Aurora19",
+      "cost": 4,
+      "traits": [
+        "离子火花",
+        "非主流"
+      ]
+    },
+    {
+      "name": "盖伦",
+      "id": "DA_Garen19",
+      "cost": 4,
+      "traits": [
+        "合成器浪潮",
+        "编舞师"
+      ]
+    },
+    {
+      "name": "格雷福斯",
+      "id": "DA_Graves19",
+      "cost": 4,
+      "traits": [
+        "海之歌",
+        "非主流"
+      ]
+    },
+    {
+      "name": "烬",
+      "id": "DA_Jhin19",
+      "cost": 4,
+      "traits": [
+        "古典乐",
+        "安可"
+      ]
+    },
+    {
+      "name": "金克丝",
+      "id": "DA_Jinx19",
+      "cost": 4,
+      "traits": [
+        "离子火花",
+        "音乐制作人"
+      ]
+    },
+    {
+      "name": "凯尔",
+      "id": "DA_Kayle19",
+      "cost": 4,
+      "traits": [
+        "五杀乐队",
+        "迅击鼓手"
+      ]
+    },
+    {
+      "name": "蕾欧娜",
+      "id": "DA_Leona19",
+      "cost": 4,
+      "traits": [
+        "K/DA",
+        "护卫",
+        "经纪人"
+      ]
+    },
+    {
+      "name": "洛克",
+      "id": "DA_Locke19",
+      "cost": 4,
+      "traits": [
+        "摇滚恶魔",
+        "迅击鼓手"
+      ]
+    },
+    {
+      "name": "梅尔",
+      "id": "DA_Mel19",
+      "cost": 4,
+      "traits": [
+        "R&B",
+        "法师"
+      ]
+    },
+    {
+      "name": "希瓦娜",
+      "id": "DA_Shyvana19",
+      "cost": 4,
+      "traits": [
+        "离子火花",
+        "主唱"
+      ]
+    },
+    {
+      "name": "锤石",
+      "id": "DA_Thresh19",
+      "cost": 4,
+      "traits": [
+        "古典乐",
+        "主唱"
+      ]
+    },
+    {
+      "name": "薇恩",
+      "id": "DA_Vayne19",
+      "cost": 4,
+      "traits": [
+        "摇滚恶魔",
+        "花式射手"
+      ]
+    },
+    {
+      "name": "孙悟空",
+      "id": "DA_Wukong19",
+      "cost": 4,
+      "traits": [
+        "国风"
+      ]
+    },
+    {
+      "name": "霞",
+      "id": "DA_Xayah19",
+      "cost": 4,
+      "traits": [
+        "国风",
+        "音乐制作人"
+      ]
+    },
+    {
+      "name": "亚索",
+      "id": "DA_Yasuo19",
+      "cost": 4,
+      "traits": [
+        "真实伤害",
+        "舞者"
+      ]
+    },
+    {
+      "name": "永恩",
+      "id": "DA_Yone19",
+      "cost": 4,
+      "traits": [
+        "心之钢",
+        "舞者"
+      ]
+    },
+    {
+      "name": "约里克",
+      "id": "DA_Yorick19",
+      "cost": 4,
+      "traits": [
+        "五杀乐队",
+        "主宰"
+      ]
+    },
+    {
+      "name": "悠米",
+      "id": "DA_Yuumi19",
+      "cost": 4,
+      "traits": [
+        "大触打击乐",
+        "安可"
+      ]
+    },
+    {
+      "name": "扎克",
+      "id": "DA_Zac19",
+      "cost": 4,
+      "traits": [
+        "海之歌",
+        "主宰"
+      ]
+    },
+    {
+      "name": "阿卡丽",
+      "id": "DA_AkaliKDA19",
+      "cost": 5,
+      "traits": [
+        "K/DA"
+      ]
+    },
+    {
+      "name": "真实伤害阿卡丽",
+      "id": "DA_Akali_TrueDamage19",
+      "cost": 5,
+      "traits": [
+        "真实伤害",
+        "说唱女王"
+      ]
+    },
+    {
+      "name": "厄斐琉斯",
+      "id": "DA_Aphelios19",
+      "cost": 5,
+      "traits": [
+        "心之钢"
+      ]
+    },
+    {
+      "name": "蒙多医生",
+      "id": "DA_DrMundo19",
+      "cost": 5,
+      "traits": [
+        "唱片大亨",
+        "经纪人"
+      ]
+    },
+    {
+      "name": "格温",
+      "id": "DA_Gwen19",
+      "cost": 5,
+      "traits": [
+        "离子火花",
+        "灵罗吉他"
+      ]
+    },
+    {
+      "name": "迦娜",
+      "id": "DA_Janna19",
+      "cost": 5,
+      "traits": [
+        "乐风仙子",
+        "国风",
+        "天才"
+      ]
+    },
+    {
+      "name": "李青",
+      "id": "DA_LeeSin19",
+      "cost": 5,
+      "traits": [
+        "国风"
+      ]
+    },
+    {
+      "name": "厄运小姐",
+      "id": "DA_MissFortune19",
+      "cost": 5,
+      "traits": [
+        "8比特音乐",
+        "音乐制作人"
+      ]
+    },
+    {
+      "name": "莫德凯撒",
+      "id": "DA_Mordekaiser19",
+      "cost": 5,
+      "traits": [
+        "五杀乐队"
+      ]
+    },
+    {
+      "name": "奈德丽",
+      "id": "DA_Nidalee19",
+      "cost": 5,
+      "traits": [
+        "马里亚奇",
+        "编舞师"
+      ]
+    },
+    {
+      "name": "努努和威朗普",
+      "id": "DA_Nunu19",
+      "cost": 5,
+      "traits": [
+        "迪斯科",
+        "主唱"
+      ]
+    },
+    {
+      "name": "派克",
+      "id": "DA_Pyke19",
+      "cost": 5,
+      "traits": [
+        "摇滚恶魔",
+        "非主流"
+      ]
+    },
+    {
+      "name": "芮尔",
+      "id": "DA_Rell19",
+      "cost": 5,
+      "traits": [
+        "R&B",
+        "节奏大师"
+      ]
+    },
+    {
+      "name": "塔莉垭",
+      "id": "DA_Taliyah19",
+      "cost": 5,
+      "traits": [
+        "海之歌",
+        "安可"
+      ]
+    },
+    {
+      "name": "提莫",
+      "id": "DA_Teemo19",
+      "cost": 5,
+      "traits": [
+        "高能流行",
+        "气氛大王"
+      ]
+    },
+    {
+      "name": "崔斯特",
+      "id": "DA_TwistedFate19",
+      "cost": 5,
+      "traits": [
+        "探戈",
+        "花式射手"
+      ]
+    },
+    {
+      "name": "蔚",
+      "id": "DA_Vi19",
+      "cost": 5,
+      "traits": [
+        "电子舞曲",
+        "主宰"
+      ]
+    },
+    {
+      "name": "弗拉基米尔",
+      "id": "DA_Vladimir19",
+      "cost": 5,
+      "traits": [
+        "古典乐",
+        "法师"
+      ]
+    },
+    {
+      "name": "泽丽",
+      "id": "DA_Zeri19",
+      "cost": 5,
+      "traits": [
+        "哥特",
+        "迅击鼓手"
+      ]
+    },
+    {
+      "name": "纳什男爵",
+      "id": "DA_BaronNashor19",
+      "cost": 7,
+      "traits": [
+        "一只怪乐团"
+      ]
+    },
+    {
+      "name": "洛",
+      "id": "DA_Rakan19",
+      "cost": 7,
+      "traits": [
+        "幻翎BOYS",
+        "编舞师"
+      ]
+    },
+    {
+      "name": "史密奇",
+      "id": "DA_Smeech19",
+      "cost": 7,
+      "traits": [
+        "爵士乐",
+        "舞者"
+      ]
+    },
+    {
+      "name": "娑娜",
+      "id": "DA_Sona19",
+      "cost": 7,
+      "traits": [
+        "音乐总监",
+        "合奏"
+      ]
+    }
+  ],
+  "items": [
+    {
+      "id": "DA_Artifact_AegisOfDawn_S19",
+      "name": "黎明圣盾",
+      "path": "item-templates/artifact-DA_Artifact_AegisOfDawn_S19.png"
+    },
+    {
+      "id": "DA_Artifact_AegisOfDusk_S19",
+      "name": "黄昏圣盾",
+      "path": "item-templates/artifact-DA_Artifact_AegisOfDusk_S19.png"
+    },
+    {
+      "id": "DA_Artifact_BlightingJewel",
+      "name": "枯萎珠宝",
+      "path": "item-templates/artifact-DA_Artifact_BlightingJewel.png"
+    },
+    {
+      "id": "DA_Artifact_CappaJuice",
+      "name": "帽子饮品",
+      "path": "item-templates/artifact-DA_Artifact_CappaJuice.png"
+    },
+    {
+      "id": "DA_Artifact_Dawncore",
+      "name": "黎明核心",
+      "path": "item-templates/artifact-DA_Artifact_Dawncore.png"
+    },
+    {
+      "id": "DA_Artifact_DeathsDefiance",
+      "name": "死亡蔑视",
+      "path": "item-templates/artifact-DA_Artifact_DeathsDefiance.png"
+    },
+    {
+      "id": "DA_Artifact_EternalPact_S19",
+      "name": "永恒契约",
+      "path": "item-templates/artifact-DA_Artifact_EternalPact_S19.png"
+    },
+    {
+      "id": "DA_Artifact_Fishbones",
+      "name": "鱼骨头",
+      "path": "item-templates/artifact-DA_Artifact_Fishbones.png"
+    },
+    {
+      "id": "DA_Artifact_ForbiddenIdol_S19",
+      "name": "禁忌雕像",
+      "path": "item-templates/artifact-DA_Artifact_ForbiddenIdol_S19.png"
+    },
+    {
+      "id": "DA_Artifact_GamblersBlade",
+      "name": "投机者之刃",
+      "path": "item-templates/artifact-DA_Artifact_GamblersBlade.png"
+    },
+    {
+      "id": "DA_Artifact_GoldCollector",
+      "name": "金币收集者",
+      "path": "item-templates/artifact-DA_Artifact_GoldCollector.png"
+    },
+    {
+      "id": "DA_Artifact_HellfireHatchet_S19",
+      "name": "恶火小斧",
+      "path": "item-templates/artifact-DA_Artifact_HellfireHatchet_S19.png"
+    },
+    {
+      "id": "DA_Artifact_HorizonFocus",
+      "name": "视界专注",
+      "path": "item-templates/artifact-DA_Artifact_HorizonFocus.png"
+    },
+    {
+      "id": "DA_Artifact_Hullcrusher",
+      "name": "碎舰者",
+      "path": "item-templates/artifact-DA_Artifact_Hullcrusher.png"
+    },
+    {
+      "id": "DA_Artifact_InfinityForce",
+      "name": "三相之力",
+      "path": "item-templates/artifact-DA_Artifact_InfinityForce.png"
+    },
+    {
+      "id": "DA_Artifact_LichBane",
+      "name": "巫妖之祸",
+      "path": "item-templates/artifact-DA_Artifact_LichBane.png"
+    },
+    {
+      "id": "DA_Artifact_LightshieldCrest",
+      "name": "光盾徽章",
+      "path": "item-templates/artifact-DA_Artifact_LightshieldCrest.png"
+    },
+    {
+      "id": "DA_Artifact_LudensTempest_S19",
+      "name": "卢登的激荡",
+      "path": "item-templates/artifact-DA_Artifact_LudensTempest_S19.png"
+    },
+    {
+      "id": "DA_Artifact_Manazane",
+      "name": "魔蕴",
+      "path": "item-templates/artifact-DA_Artifact_Manazane.png"
+    },
+    {
+      "id": "DA_Artifact_Mittens",
+      "name": "连指手套",
+      "path": "item-templates/artifact-DA_Artifact_Mittens.png"
+    },
+    {
+      "id": "DA_Artifact_MogulsMail",
+      "name": "大亨之铠",
+      "path": "item-templates/artifact-DA_Artifact_MogulsMail.png"
+    },
+    {
+      "id": "DA_Artifact_NavoriFlickerblade",
+      "name": "纳沃利烁刃",
+      "path": "item-templates/artifact-DA_Artifact_NavoriFlickerblade.png"
+    },
+    {
+      "id": "DA_Artifact_RapidFireCannon",
+      "name": "疾射火炮",
+      "path": "item-templates/artifact-DA_Artifact_RapidFireCannon.png"
+    },
+    {
+      "id": "DA_Artifact_SeekersArmguard",
+      "name": "探索者的护臂",
+      "path": "item-templates/artifact-DA_Artifact_SeekersArmguard.png"
+    },
+    {
+      "id": "DA_Artifact_SilvermereDawn",
+      "name": "密银黎明",
+      "path": "item-templates/artifact-DA_Artifact_SilvermereDawn.png"
+    },
+    {
+      "id": "DA_Artifact_StatikkShiv",
+      "name": "斯塔缇克电刃",
+      "path": "item-templates/artifact-DA_Artifact_StatikkShiv.png"
+    },
+    {
+      "id": "DA_Artifact_TheIndomitable",
+      "name": "顽强不屈",
+      "path": "item-templates/artifact-DA_Artifact_TheIndomitable.png"
+    },
+    {
+      "id": "DA_Artifact_TitanicHydra",
+      "name": "巨型九头蛇",
+      "path": "item-templates/artifact-DA_Artifact_TitanicHydra.png"
+    },
+    {
+      "id": "DA_Artifact_VoidGauntlet_S19",
+      "name": "虚空护手",
+      "path": "item-templates/artifact-DA_Artifact_VoidGauntlet_S19.png"
+    },
+    {
+      "id": "DA_Artifact_WitsEnd",
+      "name": "智慧末刃",
+      "path": "item-templates/artifact-DA_Artifact_WitsEnd.png"
+    },
+    {
+      "id": "DA_Artifact_ZhonyasParadox",
+      "name": "中娅悖论",
+      "path": "item-templates/artifact-DA_Artifact_ZhonyasParadox.png"
+    },
+    {
+      "id": "DA_Item_Artifact_TalismanOfAscension",
+      "name": "飞升护符",
+      "path": "item-templates/artifact-DA_Item_Artifact_TalismanOfAscension.png"
+    },
+    {
+      "id": "TFT_Item_BFSword",
+      "name": "暴风大剑",
+      "path": "item-templates/component-TFT_Item_BFSword.png"
+    },
+    {
+      "id": "TFT_Item_ChainVest",
+      "name": "锁子甲",
+      "path": "item-templates/component-TFT_Item_ChainVest.png"
+    },
+    {
+      "id": "TFT_Item_Frying_pan",
+      "name": "金锅锅",
+      "path": "item-templates/component-TFT_Item_Frying_pan.png"
+    },
+    {
+      "id": "TFT_Item_GiantsBelt",
+      "name": "巨人腰带",
+      "path": "item-templates/component-TFT_Item_GiantsBelt.png"
+    },
+    {
+      "id": "TFT_Item_NeedlesslyLargeRod",
+      "name": "无用大棒",
+      "path": "item-templates/component-TFT_Item_NeedlesslyLargeRod.png"
+    },
+    {
+      "id": "TFT_Item_NegatronCloak",
+      "name": "负极斗篷",
+      "path": "item-templates/component-TFT_Item_NegatronCloak.png"
+    },
+    {
+      "id": "TFT_Item_RecurveBow",
+      "name": "反曲之弓",
+      "path": "item-templates/component-TFT_Item_RecurveBow.png"
+    },
+    {
+      "id": "TFT_Item_SparringGloves",
+      "name": "拳套",
+      "path": "item-templates/component-TFT_Item_SparringGloves.png"
+    },
+    {
+      "id": "TFT_Item_Spatula",
+      "name": "金铲铲",
+      "path": "item-templates/component-TFT_Item_Spatula.png"
+    },
+    {
+      "id": "TFT_Item_TearOfTheGoddess",
+      "name": "女神之泪",
+      "path": "item-templates/component-TFT_Item_TearOfTheGoddess.png"
+    },
+    {
+      "id": "DA_VoidStaff",
+      "name": "虚空之杖",
+      "path": "item-templates/core-DA_VoidStaff.png"
+    },
+    {
+      "id": "TFT_Item_AdaptiveHelm",
+      "name": "适应性头盔",
+      "path": "item-templates/core-TFT_Item_AdaptiveHelm.png"
+    },
+    {
+      "id": "TFT_Item_ArchangelsStaff",
+      "name": "大天使之杖",
+      "path": "item-templates/core-TFT_Item_ArchangelsStaff.png"
+    },
+    {
+      "id": "TFT_Item_Bloodthirster",
+      "name": "饮血剑",
+      "path": "item-templates/core-TFT_Item_Bloodthirster.png"
+    },
+    {
+      "id": "TFT_Item_BlueBuff",
+      "name": "蓝霸符",
+      "path": "item-templates/core-TFT_Item_BlueBuff.png"
+    },
+    {
+      "id": "TFT_Item_BrambleVest",
+      "name": "棘刺背心",
+      "path": "item-templates/core-TFT_Item_BrambleVest.png"
+    },
+    {
+      "id": "TFT_Item_Crownguard",
+      "name": "冕卫",
+      "path": "item-templates/core-TFT_Item_Crownguard.png"
+    },
+    {
+      "id": "TFT_Item_Deathblade",
+      "name": "死亡之刃",
+      "path": "item-templates/core-TFT_Item_Deathblade.png"
+    },
+    {
+      "id": "TFT_Item_DragonsClaw",
+      "name": "巨龙之爪",
+      "path": "item-templates/core-TFT_Item_DragonsClaw.png"
+    },
+    {
+      "id": "TFT_Item_ForceOfNature",
+      "name": "金铲铲冠冕",
+      "path": "item-templates/core-TFT_Item_ForceOfNature.png"
+    },
+    {
+      "id": "TFT_Item_FrozenHeart",
+      "name": "圣盾使的誓约",
+      "path": "item-templates/core-TFT_Item_FrozenHeart.png"
+    },
+    {
+      "id": "TFT_Item_GargoyleStoneplate",
+      "name": "石像鬼石板甲",
+      "path": "item-templates/core-TFT_Item_GargoyleStoneplate.png"
+    },
+    {
+      "id": "TFT_Item_GuardianAngel",
+      "name": "夜之锋刃",
+      "path": "item-templates/core-TFT_Item_GuardianAngel.png"
+    },
+    {
+      "id": "TFT_Item_GuinsoosRageblade",
+      "name": "鬼索的狂暴之刃",
+      "path": "item-templates/core-TFT_Item_GuinsoosRageblade.png"
+    },
+    {
+      "id": "TFT_Item_HextechGunblade",
+      "name": "海克斯科技枪刃",
+      "path": "item-templates/core-TFT_Item_HextechGunblade.png"
+    },
+    {
+      "id": "TFT_Item_InfinityEdge",
+      "name": "无尽之刃",
+      "path": "item-templates/core-TFT_Item_InfinityEdge.png"
+    },
+    {
+      "id": "TFT_Item_IonicSpark",
+      "name": "离子火花",
+      "path": "item-templates/core-TFT_Item_IonicSpark.png"
+    },
+    {
+      "id": "TFT_Item_JeweledGauntlet",
+      "name": "珠光护手",
+      "path": "item-templates/core-TFT_Item_JeweledGauntlet.png"
+    },
+    {
+      "id": "TFT_Item_LastWhisper",
+      "name": "最后的轻语",
+      "path": "item-templates/core-TFT_Item_LastWhisper.png"
+    },
+    {
+      "id": "TFT_Item_Leviathan",
+      "name": "纳什之牙",
+      "path": "item-templates/core-TFT_Item_Leviathan.png"
+    },
+    {
+      "id": "TFT_Item_MadredsBloodrazor",
+      "name": "巨人杀手",
+      "path": "item-templates/core-TFT_Item_MadredsBloodrazor.png"
+    },
+    {
+      "id": "TFT_Item_Morellonomicon",
+      "name": "莫雷洛秘典",
+      "path": "item-templates/core-TFT_Item_Morellonomicon.png"
+    },
+    {
+      "id": "TFT_Item_NightHarvester",
+      "name": "坚定之心",
+      "path": "item-templates/core-TFT_Item_NightHarvester.png"
+    },
+    {
+      "id": "TFT_Item_PowerGauntlet",
+      "name": "强袭者的链枷",
+      "path": "item-templates/core-TFT_Item_PowerGauntlet.png"
+    },
+    {
+      "id": "TFT_Item_Quicksilver",
+      "name": "水银",
+      "path": "item-templates/core-TFT_Item_Quicksilver.png"
+    },
+    {
+      "id": "TFT_Item_RabadonsDeathcap",
+      "name": "灭世者的死亡之帽",
+      "path": "item-templates/core-TFT_Item_RabadonsDeathcap.png"
+    },
+    {
+      "id": "TFT_Item_RapidFireCannon",
+      "name": "红霸符",
+      "path": "item-templates/core-TFT_Item_RapidFireCannon.png"
+    },
+    {
+      "id": "TFT_Item_RedBuff",
+      "name": "日炎斗篷",
+      "path": "item-templates/core-TFT_Item_RedBuff.png"
+    },
+    {
+      "id": "TFT_Item_Redemption",
+      "name": "振奋盔甲",
+      "path": "item-templates/core-TFT_Item_Redemption.png"
+    },
+    {
+      "id": "TFT_Item_RunaansHurricane",
+      "name": "海妖之怒",
+      "path": "item-templates/core-TFT_Item_RunaansHurricane.png"
+    },
+    {
+      "id": "TFT_Item_SpearOfShojin",
+      "name": "朔极之矛",
+      "path": "item-templates/core-TFT_Item_SpearOfShojin.png"
+    },
+    {
+      "id": "TFT_Item_SpectralGauntlet",
+      "name": "薄暮法袍",
+      "path": "item-templates/core-TFT_Item_SpectralGauntlet.png"
+    },
+    {
+      "id": "TFT_Item_SteraksGage",
+      "name": "斯特拉克的挑战护手",
+      "path": "item-templates/core-TFT_Item_SteraksGage.png"
+    },
+    {
+      "id": "TFT_Item_TacticiansRing",
+      "name": "金锅铲冠冕",
+      "path": "item-templates/core-TFT_Item_TacticiansRing.png"
+    },
+    {
+      "id": "TFT_Item_TacticiansScepter",
+      "name": "金锅锅冠冕",
+      "path": "item-templates/core-TFT_Item_TacticiansScepter.png"
+    },
+    {
+      "id": "TFT_Item_ThiefsGloves",
+      "name": "窃贼手套",
+      "path": "item-templates/core-TFT_Item_ThiefsGloves.png"
+    },
+    {
+      "id": "TFT_Item_TitansResolve",
+      "name": "泰坦的坚决",
+      "path": "item-templates/core-TFT_Item_TitansResolve.png"
+    },
+    {
+      "id": "TFT_Item_UnstableConcoction",
+      "name": "正义之手",
+      "path": "item-templates/core-TFT_Item_UnstableConcoction.png"
+    },
+    {
+      "id": "TFT_Item_WarmogsArmor",
+      "name": "狂徒铠甲",
+      "path": "item-templates/core-TFT_Item_WarmogsArmor.png"
+    },
+    {
+      "id": "DA_18_EmblemJuggernaut",
+      "name": "主宰纹章",
+      "path": "item-templates/emblem-DA_18_EmblemJuggernaut.png"
+    },
+    {
+      "id": "DA_Arcanist19_Emblem",
+      "name": "法师纹章",
+      "path": "item-templates/emblem-DA_Arcanist19_Emblem.png"
+    },
+    {
+      "id": "DA_Bodyguard19_Emblem",
+      "name": "护卫纹章",
+      "path": "item-templates/emblem-DA_Bodyguard19_Emblem.png"
+    },
+    {
+      "id": "DA_Choreographer19_Emblem",
+      "name": "编舞师纹章",
+      "path": "item-templates/emblem-DA_Choreographer19_Emblem.png"
+    },
+    {
+      "id": "DA_DemonVision19_Emblem",
+      "name": "摇滚恶魔纹章",
+      "path": "item-templates/emblem-DA_DemonVision19_Emblem.png"
+    },
+    {
+      "id": "DA_Frontman19_Emblem",
+      "name": "主唱纹章",
+      "path": "item-templates/emblem-DA_Frontman19_Emblem.png"
+    },
+    {
+      "id": "DA_GlitterBomb19_Emblem",
+      "name": "高能流行纹章",
+      "path": "item-templates/emblem-DA_GlitterBomb19_Emblem.png"
+    },
+    {
+      "id": "DA_Heartsteel19_Emblem",
+      "name": "心之钢纹章",
+      "path": "item-templates/emblem-DA_Heartsteel19_Emblem.png"
+    },
+    {
+      "id": "DA_Hitmaker19_Emblem",
+      "name": "音乐制作人纹章",
+      "path": "item-templates/emblem-DA_Hitmaker19_Emblem.png"
+    },
+    {
+      "id": "DA_IllBeats19_Emblem",
+      "name": "大触打击乐纹章",
+      "path": "item-templates/emblem-DA_IllBeats19_Emblem.png"
+    },
+    {
+      "id": "DA_IonicSpark19_Emblem",
+      "name": "离子火花纹章",
+      "path": "item-templates/emblem-DA_IonicSpark19_Emblem.png"
+    },
+    {
+      "id": "DA_Jazz19_Emblem",
+      "name": "爵士乐纹章",
+      "path": "item-templates/emblem-DA_Jazz19_Emblem.png"
+    },
+    {
+      "id": "DA_KDA19_Emblem",
+      "name": "K/DA纹章",
+      "path": "item-templates/emblem-DA_KDA19_Emblem.png"
+    },
+    {
+      "id": "DA_Manager19_Emblem",
+      "name": "经纪人纹章",
+      "path": "item-templates/emblem-DA_Manager19_Emblem.png"
+    },
+    {
+      "id": "DA_Mosher19_Emblem",
+      "name": "舞者纹章",
+      "path": "item-templates/emblem-DA_Mosher19_Emblem.png"
+    },
+    {
+      "id": "DA_Oceansong19_Emblem",
+      "name": "海之歌纹章",
+      "path": "item-templates/emblem-DA_Oceansong19_Emblem.png"
+    },
+    {
+      "id": "DA_Pentakill19_Emblem",
+      "name": "五杀乐队纹章",
+      "path": "item-templates/emblem-DA_Pentakill19_Emblem.png"
+    },
+    {
+      "id": "DA_Prodigy19_Emblem",
+      "name": "天才纹章",
+      "path": "item-templates/emblem-DA_Prodigy19_Emblem.png"
+    },
+    {
+      "id": "DA_Renegade19_Emblem",
+      "name": "非主流纹章",
+      "path": "item-templates/emblem-DA_Renegade19_Emblem.png"
+    },
+    {
+      "id": "DA_Swiftstriker19_Emblem",
+      "name": "迅击鼓手纹章",
+      "path": "item-templates/emblem-DA_Swiftstriker19_Emblem.png"
+    },
+    {
+      "id": "DA_TrueDamage19_Emblem",
+      "name": "真实伤害纹章",
+      "path": "item-templates/emblem-DA_TrueDamage19_Emblem.png"
+    },
+    {
+      "id": "DA_Virtuosos19_Emblem",
+      "name": "古典乐纹章",
+      "path": "item-templates/emblem-DA_Virtuosos19_Emblem.png"
+    },
+    {
+      "id": "DA_AdaptiveHelm_Radiant",
+      "name": "光明版适应性头盔",
+      "path": "item-templates/radiant-DA_AdaptiveHelm_Radiant.png"
+    },
+    {
+      "id": "DA_ArchangelsStaffRadiant",
+      "name": "光明版大天使之杖",
+      "path": "item-templates/radiant-DA_ArchangelsStaffRadiant.png"
+    },
+    {
+      "id": "DA_BloodthirsterRadiant",
+      "name": "光明版饮血剑",
+      "path": "item-templates/radiant-DA_BloodthirsterRadiant.png"
+    },
+    {
+      "id": "DA_BlueBuffRadiant",
+      "name": "光明版蓝霸符",
+      "path": "item-templates/radiant-DA_BlueBuffRadiant.png"
+    },
+    {
+      "id": "DA_BrambleVestRadiant",
+      "name": "光明版棘刺背心",
+      "path": "item-templates/radiant-DA_BrambleVestRadiant.png"
+    },
+    {
+      "id": "DA_CrownguardRadiant",
+      "name": "棱彩版冕卫",
+      "path": "item-templates/radiant-DA_CrownguardRadiant.png"
+    },
+    {
+      "id": "DA_DeathbladeRadiant",
+      "name": "光明版死亡之刃",
+      "path": "item-templates/radiant-DA_DeathbladeRadiant.png"
+    },
+    {
+      "id": "DA_DragonsClawRadiant",
+      "name": "光明版巨龙之爪",
+      "path": "item-templates/radiant-DA_DragonsClawRadiant.png"
+    },
+    {
+      "id": "DA_EdgeOfNightRadiant",
+      "name": "光明版夜之锋刃",
+      "path": "item-templates/radiant-DA_EdgeOfNightRadiant.png"
+    },
+    {
+      "id": "DA_EvenshroudRadiant",
+      "name": "光明版薄暮法袍",
+      "path": "item-templates/radiant-DA_EvenshroudRadiant.png"
+    },
+    {
+      "id": "DA_GargoyleStoneplate_Radiant",
+      "name": "光明版石像鬼石板甲",
+      "path": "item-templates/radiant-DA_GargoyleStoneplate_Radiant.png"
+    },
+    {
+      "id": "DA_GiantSlayer_Radiant",
+      "name": "光明版巨人杀手",
+      "path": "item-templates/radiant-DA_GiantSlayer_Radiant.png"
+    },
+    {
+      "id": "DA_GuinsoosRagebladeRadiant",
+      "name": "光明版鬼索的狂暴之刃",
+      "path": "item-templates/radiant-DA_GuinsoosRagebladeRadiant.png"
+    },
+    {
+      "id": "DA_HandOfJusticeRadiant",
+      "name": "光明版正义之手",
+      "path": "item-templates/radiant-DA_HandOfJusticeRadiant.png"
+    },
+    {
+      "id": "DA_HextechGunbladeRadiant",
+      "name": "光明版海克斯科技枪刃",
+      "path": "item-templates/radiant-DA_HextechGunbladeRadiant.png"
+    },
+    {
+      "id": "DA_InfinityEdgeRadiant",
+      "name": "光明版无尽之刃",
+      "path": "item-templates/radiant-DA_InfinityEdgeRadiant.png"
+    },
+    {
+      "id": "DA_IonicSparkRadiant",
+      "name": "光明版离子火花",
+      "path": "item-templates/radiant-DA_IonicSparkRadiant.png"
+    },
+    {
+      "id": "DA_JeweledGauntletRadiant",
+      "name": "光明版珠光护手",
+      "path": "item-templates/radiant-DA_JeweledGauntletRadiant.png"
+    },
+    {
+      "id": "DA_KrakensFury_Radiant",
+      "name": "光明版海妖之怒",
+      "path": "item-templates/radiant-DA_KrakensFury_Radiant.png"
+    },
+    {
+      "id": "DA_LastWhisperRadiant",
+      "name": "光明版最后的轻语",
+      "path": "item-templates/radiant-DA_LastWhisperRadiant.png"
+    },
+    {
+      "id": "DA_MorellonomiconRadiant",
+      "name": "光明版莫雷洛秘典",
+      "path": "item-templates/radiant-DA_MorellonomiconRadiant.png"
+    },
+    {
+      "id": "DA_NashorsToothRadiant",
+      "name": "光明版纳什之牙",
+      "path": "item-templates/radiant-DA_NashorsToothRadiant.png"
+    },
+    {
+      "id": "DA_ProtectorsVowRadiant",
+      "name": "光明版圣盾使的誓约",
+      "path": "item-templates/radiant-DA_ProtectorsVowRadiant.png"
+    },
+    {
+      "id": "DA_QuicksilverRadiant",
+      "name": "光明版水银",
+      "path": "item-templates/radiant-DA_QuicksilverRadiant.png"
+    },
+    {
+      "id": "DA_RabadonsDeathcap_Radiant",
+      "name": "光明版灭世者的死亡之帽",
+      "path": "item-templates/radiant-DA_RabadonsDeathcap_Radiant.png"
+    },
+    {
+      "id": "DA_RadiantLuckyItemChest_S19",
+      "name": "光明版幸运装备宝箱",
+      "path": "item-templates/radiant-DA_RadiantLuckyItemChest_S19.png"
+    },
+    {
+      "id": "DA_RedBuffRadiant",
+      "name": "光明版红霸符",
+      "path": "item-templates/radiant-DA_RedBuffRadiant.png"
+    },
+    {
+      "id": "DA_SpearOfShojinRadiant",
+      "name": "光明版朔极之矛",
+      "path": "item-templates/radiant-DA_SpearOfShojinRadiant.png"
+    },
+    {
+      "id": "DA_SpiritVisage_Radiant",
+      "name": "光明版振奋盔甲",
+      "path": "item-templates/radiant-DA_SpiritVisage_Radiant.png"
+    },
+    {
+      "id": "DA_SteadfastHeartRadiant",
+      "name": "光明版坚定之心",
+      "path": "item-templates/radiant-DA_SteadfastHeartRadiant.png"
+    },
+    {
+      "id": "DA_SteraksGageRadiant",
+      "name": "光明版斯特拉克的挑战护手",
+      "path": "item-templates/radiant-DA_SteraksGageRadiant.png"
+    },
+    {
+      "id": "DA_StrikersFlailRadiant",
+      "name": "光明版强袭者的链枷",
+      "path": "item-templates/radiant-DA_StrikersFlailRadiant.png"
+    },
+    {
+      "id": "DA_SunfireCape_Radiant",
+      "name": "光明版日炎斗篷",
+      "path": "item-templates/radiant-DA_SunfireCape_Radiant.png"
+    },
+    {
+      "id": "DA_ThiefsGlovesRadiant",
+      "name": "光明版窃贼手套",
+      "path": "item-templates/radiant-DA_ThiefsGlovesRadiant.png"
+    },
+    {
+      "id": "DA_TitansResolve_Radiant",
+      "name": "光明版泰坦的坚决",
+      "path": "item-templates/radiant-DA_TitansResolve_Radiant.png"
+    },
+    {
+      "id": "DA_VoidStaffRadiant_S19",
+      "name": "光明版虚空之杖",
+      "path": "item-templates/radiant-DA_VoidStaffRadiant_S19.png"
+    },
+    {
+      "id": "DA_WarmogsArmorRadiant",
+      "name": "光明版狂徒铠甲",
+      "path": "item-templates/radiant-DA_WarmogsArmorRadiant.png"
+    },
+    {
+      "id": "DA_ChaliceOfPower",
+      "name": "能量圣杯",
+      "path": "item-templates/special-DA_ChaliceOfPower.png"
+    },
+    {
+      "id": "DA_Consumable_ChampionDuplicator",
+      "name": "英雄复制器",
+      "path": "item-templates/special-DA_Consumable_ChampionDuplicator.png"
+    },
+    {
+      "id": "DA_Consumable_ItemRemover",
+      "name": "装备拆卸器",
+      "path": "item-templates/special-DA_Consumable_ItemRemover.png"
+    },
+    {
+      "id": "DA_Consumable_LesserChampionDuplicator",
+      "name": "次级英雄复制器",
+      "path": "item-templates/special-DA_Consumable_LesserChampionDuplicator.png"
+    },
+    {
+      "id": "DA_Consumable_TinyChampionDuplicator",
+      "name": "微型英雄复制器",
+      "path": "item-templates/special-DA_Consumable_TinyChampionDuplicator.png"
+    },
+    {
+      "id": "DA_IonicSpark19_GreaterEncore",
+      "name": "安可",
+      "path": "item-templates/special-DA_IonicSpark19_GreaterEncore.png"
+    },
+    {
+      "id": "DA_IonicSpark19_LargeAPConsumable",
+      "name": "热情护符",
+      "path": "item-templates/special-DA_IonicSpark19_LargeAPConsumable.png"
+    },
+    {
+      "id": "DA_IonicSpark19_LargeASConsumable",
+      "name": "元气护符",
+      "path": "item-templates/special-DA_IonicSpark19_LargeASConsumable.png"
+    },
+    {
+      "id": "DA_IonicSpark19_LargeHPConsumable",
+      "name": "喜悦护符",
+      "path": "item-templates/special-DA_IonicSpark19_LargeHPConsumable.png"
+    },
+    {
+      "id": "DA_IonicSpark19_LesserEncore",
+      "name": "小型安可应援",
+      "path": "item-templates/special-DA_IonicSpark19_LesserEncore.png"
+    },
+    {
+      "id": "DA_IonicSpark19_SmallADConsumable",
+      "name": "幸运护符",
+      "path": "item-templates/special-DA_IonicSpark19_SmallADConsumable.png"
+    },
+    {
+      "id": "DA_LuckyItemChest",
+      "name": "幸运装备宝箱",
+      "path": "item-templates/special-DA_LuckyItemChest.png"
+    },
+    {
+      "id": "DA_MasterworkUpgrade",
+      "name": "杰作升级",
+      "path": "item-templates/special-DA_MasterworkUpgrade.png"
+    },
+    {
+      "id": "DA_RanduinsOmen",
+      "name": "兰顿之兆",
+      "path": "item-templates/special-DA_RanduinsOmen.png"
+    },
+    {
+      "id": "DA_ScissorSalvager",
+      "name": "打捞术",
+      "path": "item-templates/special-DA_ScissorSalvager.png"
+    },
+    {
+      "id": "DA_ZekesHerald",
+      "name": "基克的先驱",
+      "path": "item-templates/special-DA_ZekesHerald.png"
+    },
+    {
+      "id": "DA_ZZRotPortal",
+      "name": "兹若特传送门",
+      "path": "item-templates/special-DA_ZZRotPortal.png"
+    },
+    {
+      "id": "TFT_Item_GoldenItemRemover",
+      "name": "金制装备拆卸器",
+      "path": "item-templates/special-TFT_Item_GoldenItemRemover.png"
+    },
+    {
+      "id": "TFT_Item_Reforger",
+      "name": "装备重铸器",
+      "path": "item-templates/special-TFT_Item_Reforger.png"
+    }
+  ],
+  "traits": [
+    {
+      "id": "10513",
+      "name": "说唱女王",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10514",
+      "name": "乡村音乐",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10515",
+      "name": "EMO",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10517",
+      "name": "一只怪乐团",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10521",
+      "name": "摇滚恶魔",
+      "type": "origins",
+      "levels": [
+        3,
+        4,
+        5,
+        7
+      ]
+    },
+    {
+      "id": "10522",
+      "name": "唱片大亨",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10523",
+      "name": "电子舞曲",
+      "type": "origins",
+      "levels": [
+        2
+      ]
+    },
+    {
+      "id": "10526",
+      "name": "合成器浪潮",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10527",
+      "name": "高能流行",
+      "type": "origins",
+      "levels": [
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "id": "10528",
+      "name": "灵罗吉他",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10529",
+      "name": "心之钢",
+      "type": "origins",
+      "levels": [
+        1,
+        3,
+        5,
+        7
+      ]
+    },
+    {
+      "id": "10530",
+      "name": "国风",
+      "type": "origins",
+      "levels": [
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "id": "10531",
+      "name": "大触打击乐",
+      "type": "origins",
+      "levels": [
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "id": "10532",
+      "name": "离子火花",
+      "type": "origins",
+      "levels": [
+        3,
+        5,
+        7,
+        10
+      ]
+    },
+    {
+      "id": "10533",
+      "name": "乐风仙子",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10534",
+      "name": "爵士乐",
+      "type": "origins",
+      "levels": [
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "id": "10536",
+      "name": "K/DA",
+      "type": "origins",
+      "levels": [
+        3,
+        5,
+        7,
+        10,
+        13,
+        15,
+        21
+      ]
+    },
+    {
+      "id": "10537",
+      "name": "作曲家",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10539",
+      "name": "8比特音乐",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10542",
+      "name": "马里亚奇",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10543",
+      "name": "迪斯科",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10544",
+      "name": "海之歌",
+      "type": "origins",
+      "levels": [
+        3,
+        5,
+        7
+      ]
+    },
+    {
+      "id": "10545",
+      "name": "五杀乐队",
+      "type": "origins",
+      "levels": [
+        3,
+        5,
+        7
+      ]
+    },
+    {
+      "id": "10547",
+      "name": "幻翎BOYS",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10548",
+      "name": "节奏大师",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10550",
+      "name": "R&B",
+      "type": "origins",
+      "levels": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "10551",
+      "name": "独立音乐人",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10552",
+      "name": "明日新星",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10553",
+      "name": "超级巨星",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10554",
+      "name": "音乐总监",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10556",
+      "name": "气氛大王",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10558",
+      "name": "真实伤害",
+      "type": "origins",
+      "levels": [
+        3,
+        5
+      ]
+    },
+    {
+      "id": "10559",
+      "name": "探戈",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10560",
+      "name": "古典乐",
+      "type": "origins",
+      "levels": [
+        2,
+        4,
+        6
+      ]
+    },
+    {
+      "id": "10561",
+      "name": "哥特",
+      "type": "origins",
+      "levels": [
+        1
+      ]
+    },
+    {
+      "id": "10516",
+      "name": "法师",
+      "type": "classes",
+      "levels": [
+        2,
+        4,
+        6
+      ]
+    },
+    {
+      "id": "10518",
+      "name": "护卫",
+      "type": "classes",
+      "levels": [
+        2,
+        4,
+        6
+      ]
+    },
+    {
+      "id": "10519",
+      "name": "编舞师",
+      "type": "classes",
+      "levels": [
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "id": "10520",
+      "name": "合奏",
+      "type": "classes",
+      "levels": [
+        3,
+        5
+      ]
+    },
+    {
+      "id": "10525",
+      "name": "主唱",
+      "type": "classes",
+      "levels": [
+        2,
+        4,
+        6
+      ]
+    },
+    {
+      "id": "10535",
+      "name": "主宰",
+      "type": "classes",
+      "levels": [
+        2,
+        4,
+        6
+      ]
+    },
+    {
+      "id": "10538",
+      "name": "经纪人",
+      "type": "classes",
+      "levels": [
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "id": "10540",
+      "name": "舞者",
+      "type": "classes",
+      "levels": [
+        2,
+        4,
+        6
+      ]
+    },
+    {
+      "id": "10546",
+      "name": "天才",
+      "type": "classes",
+      "levels": [
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "id": "10549",
+      "name": "非主流",
+      "type": "classes",
+      "levels": [
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "id": "10555",
+      "name": "迅击鼓手",
+      "type": "classes",
+      "levels": [
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "id": "10557",
+      "name": "花式射手",
+      "type": "classes",
+      "levels": [
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "id": "10562",
+      "name": "音乐制作人",
+      "type": "classes",
+      "levels": [
+        2,
+        4
+      ]
+    },
+    {
+      "id": "10564",
+      "name": "安可",
+      "type": "classes",
+      "levels": [
+        2,
+        4
+      ]
+    }
+  ]
+}

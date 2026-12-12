@@ -28,7 +28,7 @@ export const router = createHashRouter([
                 element: null
             },
             {
-                path: RoutePath.LABELS.slice(1),
+                path: RoutePath.NATIVE_TEST.slice(1),
                 element: null
             },
             {

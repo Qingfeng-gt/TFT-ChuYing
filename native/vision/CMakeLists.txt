@@ -24,12 +24,22 @@ target_compile_definitions(board-pilot PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_M
 target_include_directories(board-pilot SYSTEM PRIVATE "${ORT_INCLUDE_DIR}" "${JSON_INCLUDE_DIR}")
 target_link_libraries(board-pilot PRIVATE d3d11 dxgi windowscodecs ole32 gdi32 user32 crypt32)
 
+# 全字段单帧识别：HUD / 商店 / 玩家 / 羁绊 / 装备 + 棋盘占位
+add_executable(full-state full-state/full_state.cpp image.cpp ocr.cpp)
+target_compile_features(full-state PRIVATE cxx_std_17)
+target_compile_definitions(full-state PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 ORT_API_MANUAL_INIT)
+target_include_directories(full-state SYSTEM PRIVATE "${ORT_INCLUDE_DIR}" "${JSON_INCLUDE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/full-state")
+target_link_libraries(full-state PRIVATE d3d11 dxgi windowscodecs ole32 gdi32 user32 crypt32)
+
 if(MSVC)
     target_compile_options(tft-vision PRIVATE /W4 /utf-8 /EHsc)
     target_compile_options(board-pilot PRIVATE /W4 /utf-8 /EHsc)
+    target_compile_options(full-state PRIVATE /W4 /utf-8 /EHsc)
 elseif(MINGW)
     target_compile_options(tft-vision PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(board-pilot PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(full-state PRIVATE -Wall -Wextra -Wpedantic)
     target_link_options(tft-vision PRIVATE -municode -static)
     target_link_options(board-pilot PRIVATE -municode -static)
+    target_link_options(full-state PRIVATE -municode -static)
 endif()

@@ -81,6 +81,15 @@ if (Test-Path -LiteralPath $boardExe) {
     Copy-Item -Path (Join-Path $ortLib '*.dll') -Destination $boardDir -Force
 } else { Write-Warning 'board-pilot.exe not built; run setup-board-detector.ps1' }
 
+$fullStateExe = Join-Path $build 'Release/full-state.exe'
+if (!(Test-Path -LiteralPath $fullStateExe)) { $fullStateExe = Join-Path $build 'full-state.exe' }
+if (Test-Path -LiteralPath $fullStateExe) {
+    Copy-Item -LiteralPath $fullStateExe -Destination $bin -Force
+    $boardDir = Join-Path $state 'board'
+    New-Item -ItemType Directory -Force -Path $boardDir | Out-Null
+    Copy-Item -LiteralPath $fullStateExe -Destination $boardDir -Force
+} else { Write-Warning 'full-state.exe not built; run setup-board-detector.ps1' }
+
 Copy-Item -Path (Join-Path $ortLib '*.dll') -Destination $bin -Force
 Set-Content -LiteralPath (Join-Path $state 'selected-runtime.txt') -Encoding ascii -Value $Runtime -NoNewline
 Write-Host "Engine: $(Join-Path $bin 'tft-vision.exe')"

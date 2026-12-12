@@ -89,6 +89,33 @@ python native/vision/board/train_identity.py --val-match <对局目录名>
 
 数据是 750×390 的棋盘 + 备战席 ROI，标签是单类 `friendly_unit`。新增数据时保持同样的 ROI 和 YOLO 标注格式即可。
 
+## 单帧测试
+
+`test_frame.py` 在一张 1280×720 截图上同时跑：
+
+1. `full-state.exe`：回合、阶段、金币、等级、经验、商店、玩家血量 / 排名、羁绊、装备栏、棋盘占位；
+2. `friendly-unit.onnx` 棋盘 / 备战席 YOLO 占位和检测框；
+3. `S19/heroes.onnx` 对每个检测框做英雄身份分类；
+4. `S19/equipment.onnx` 对左侧装备栏 10 格做装备分类；
+5. 输出 JSON 和叠框图。
+
+```powershell
+python -X utf8 native/vision/board/test_frame.py D:\path\frame.png --threshold 0.35 --topk 3
+# 或
+npm run board:test-frame -- D:\path\frame.png --topk 3
+```
+
+输出：
+
+- `fullState`：回合 / 阶段 / 金币 / 等级 / 经验 / 商店 / 玩家 / 羁绊 / 装备栏；
+- `board` / `bench`：28 / 9 格占位；
+- `detections[]`：YOLO 框、落格、`heroes[]` 分类候选；
+- `equipment[]`：装备栏非空槽位的分类候选；
+- 同目录下 `runs/test-frame/*-annotated.jpg` 或 `--out` 指定的叠框图；
+- `timings`：占位检测和全字段识别耗时。
+
+当前英雄模型 56 类、装备模型 14 类；训练集里没有的英雄 / 装备会被猜成其他类别，低置信度只能说明“不确定”，不能当成正确身份。
+
 ## 评估
 
 ```powershell

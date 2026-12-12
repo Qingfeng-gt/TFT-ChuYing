@@ -89,8 +89,8 @@ python -c "from ultralytics import YOLO; YOLO('yolo11-cls.yaml').train(data='dat
 - 英雄标签来自原版右键识别的 `fresh` 弱标签；
 - 装备标签来自原版装备栏模板匹配，旧导出里 `equipId` 可能为空，分类文件夹按中文装备名；
 - 占位数据集是从 `native/vision/board/dataset` 复制过来的 `friendly_unit` 检测集；
-- 需要人工修正英雄标签时，先用「数据标注」页导出 `dataset-export/labeled/index.jsonl`，再把这个索引传给整理脚本：
+- 如果已有手工整理好的合并索引，可以直接指定：
 
 ```powershell
-python scripts/dataset/build_native_datasets.py --index dataset-export/labeled/index.jsonl
+python scripts/dataset/build_native_datasets.py --index path/to/index.jsonl
 ```

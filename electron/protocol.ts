@@ -91,12 +91,10 @@ export enum IpcChannel {
     DATA_COLLECTION_STOP = 'data-collection-stop',
     DATA_COLLECTION_OPEN_DIR = 'data-collection-open-dir',
     DATA_COLLECTION_STATE = 'data-collection-state',
-    // 数据标注
-    LABEL_GET = 'label-get',
-    LABEL_QUERY = 'label-query',
-    LABEL_SAVE = 'label-save',
-    LABEL_REFRESH = 'label-refresh',
-    LABEL_EXPORT = 'label-export',
+    // 原生识别测试页
+    NATIVE_TEST_PICK = 'native-test-pick',
+    NATIVE_TEST_CAPTURE = 'native-test-capture',
+    NATIVE_TEST_RUN = 'native-test-run',
     // 系统工具
     UTIL_IS_ELEVATED = 'util-is-elevated',  // 检测当前是否有管理员权限
     // 统计数据

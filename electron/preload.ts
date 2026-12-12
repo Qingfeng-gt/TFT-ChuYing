@@ -5,7 +5,7 @@ import type {TftWindowCaptureResult} from "../src-backend/utils/TftWindowCapture
 import {IpcChannel} from "./protocol.ts";
 import type { AiApi, AiSessionState } from '../src-backend/ai/types';
 import type { CollectionOptions, CollectionStatus, DataCollectionApi } from '../src-backend/collector/types';
-import type { LabelingApi } from '../src-backend/labeling/types';
+import type { NativeTestApi } from '../src-backend/native-test/types';
 
 const aiApi: AiApi = {
     get: () => ipcRenderer.invoke(IpcChannel.AI_GET),
@@ -45,15 +45,13 @@ const dataCollectionApi: DataCollectionApi = {
 
 contextBridge.exposeInMainWorld('dataCollection', dataCollectionApi);
 
-const labelingApi: LabelingApi = {
-    get: () => ipcRenderer.invoke(IpcChannel.LABEL_GET),
-    query: query => ipcRenderer.invoke(IpcChannel.LABEL_QUERY, query),
-    save: input => ipcRenderer.invoke(IpcChannel.LABEL_SAVE, input),
-    refresh: () => ipcRenderer.invoke(IpcChannel.LABEL_REFRESH),
-    export: includeAuto => ipcRenderer.invoke(IpcChannel.LABEL_EXPORT, includeAuto),
+const nativeTestApi: NativeTestApi = {
+    pickImage: () => ipcRenderer.invoke(IpcChannel.NATIVE_TEST_PICK),
+    capture: () => ipcRenderer.invoke(IpcChannel.NATIVE_TEST_CAPTURE),
+    run: imagePath => ipcRenderer.invoke(IpcChannel.NATIVE_TEST_RUN, imagePath),
 };
 
-contextBridge.exposeInMainWorld('labeling', labelingApi);
+contextBridge.exposeInMainWorld('nativeTest', nativeTestApi);
 
 // --------- Expose some API to the Renderer process ---------
 const ipcRendererBridge = {

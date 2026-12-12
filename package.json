@@ -32,6 +32,7 @@
     "data:split": "python scripts/dataset/build_native_datasets.py",
     "board:train": "python native/vision/board/train.py",
     "board:train:identity": "python native/vision/board/train_identity.py",
+    "board:test-frame": "python -X utf8 -B native/vision/board/test_frame.py",
     "board:evaluate": "python native/vision/board/evaluate.py",
     "typecheck": "tsc --noEmit",
     "postinstall": "electron-builder install-app-deps",

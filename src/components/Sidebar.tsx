@@ -9,7 +9,7 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import HomeIcon from '@mui/icons-material/Home';
 import ExtensionIcon from '@mui/icons-material/Extension';
-import EditNoteIcon from '@mui/icons-material/EditNote';
+import ScienceIcon from '@mui/icons-material/Science';
 import { settingsStore } from "../stores/settingsStore";
 import type { SvgIconComponent } from "@mui/icons-material";
 import { RoutePath } from "../constants/routes";
@@ -28,7 +28,7 @@ const defaultNavItems: NavItem[] = [
     { path: RoutePath.HOME, label: '主界面', icon: HomeIcon, show: true },
     { path: RoutePath.LINEUPS, label: '阵容搭配', icon: ExtensionIcon, show: true },
     { path: RoutePath.DEBUG, label: '调试页', icon: DashboardIcon, show: true },
-    { path: RoutePath.LABELS, label: '数据标注', icon: EditNoteIcon, show: true },
+    { path: RoutePath.NATIVE_TEST, label: '原生识别测试', icon: ScienceIcon, show: true },
     { path: RoutePath.SETTINGS, label: '设置', icon: SettingsIcon, show: true },
 ];
 
