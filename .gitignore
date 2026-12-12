@@ -24,6 +24,7 @@ release
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
+!.vscode/c_cpp_properties.json
 .idea
 .DS_Store
 *.suo
