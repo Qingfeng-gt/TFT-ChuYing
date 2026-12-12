@@ -28,6 +28,7 @@
     "ai:test:state": "node scripts/ai-replay/verify-state-model.mjs",
     "ai:benchmark": "node --experimental-transform-types scripts/ai-replay/benchmark-vision.mjs",
     "data:export": "node scripts/dataset/export.mjs",
+    "data:coverage": "python -X utf8 -B scripts/dataset/coverage.py",
     "data:split": "python scripts/dataset/build_native_datasets.py",
     "board:train": "python native/vision/board/train.py",
     "board:train:identity": "python native/vision/board/train_identity.py",

@@ -60,6 +60,8 @@ def split_rows(rows: list[dict], test_match: str) -> tuple[list[dict], list[dict
 
 def is_val_frame(row: dict) -> bool:
     """从训练对局里按帧切出 20% 做验证集，避免同帧裁图跨训练 / 验证。"""
+    if row.get('source') == 'video_confirmed':
+        return False  # 同一录像的相似画面不跨训练和验证，保留原有本机评估集。
     key = f"{row.get('session')}:{row.get('match')}:{row.get('frameId')}".encode('utf-8')
     return hashlib.md5(key).digest()[0] % 5 == 0
 
@@ -161,6 +163,7 @@ def build_equipment(rows: list[dict], out: Path, test_match: str, min_total: int
                 'sourcePath': str(source), 'session': row.get('session'), 'match': row.get('match'),
                 'frameId': row.get('frameId'), 'slot': row.get('slot'), 'name': name,
                 'equipId': row.get('equipId'), 'category': row.get('category'),
+                'source': row.get('source', 'auto'),
                 'seenInTrain': name in keep_train,
             })
 
@@ -219,7 +222,7 @@ def write_readme(out: Path, summary: dict) -> None:
         'equipment/   装备图标分类：train/、val/、test/<装备名>\n'
         'summary.json 统计\n'
         '```\n\n'
-        f"测试对局：`{summary['testMatch']}`；其余对局的帧按 80/20 切训练 / 验证。\n\n"
+        f"测试对局为 `{summary['testMatch']}`。其余本机对局按帧切分训练和验证集，已确认录像仅补充训练。\n\n"
         '验证集从训练对局里按帧抽出，不参与最终测试；测试对局完全不参与训练。\n'
         '测试集保留训练集没见过的英雄 / 装备，`manifest.jsonl` 里用 `seenInTrain` 标记。\n'
         '训练集只包含样本数达到阈值的类别；稀有类别记录在 `summary.json` 的 `droppedRareClasses`。\n\n'

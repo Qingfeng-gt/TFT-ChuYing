@@ -21,6 +21,7 @@
 
 import {copyFile, mkdir, readFile, readdir, writeFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {basename, dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -126,12 +127,34 @@ async function main() {
         }
     }
 
+    // 录像不在 collected/ 会话中。仅恢复已入库的索引，绝不自动导入待复核图片。
+    const reviewed = join(output, 's19-confirmed.jsonl');
+    const hashes = new Set();
+    if (existsSync(reviewed)) {
+        const lines = (await readFile(reviewed, 'utf8')).split(/\r?\n/).filter(Boolean);
+        for (const line of lines) {
+            const row = JSON.parse(line);
+            const unit = row.kind === 'unit';
+            const category = unit ? row.championId : row.name;
+            if (row.status !== 'confirmed' || row.season !== 'S19' || row.source !== 'video_confirmed'
+                || (!unit && row.kind !== 'item') || !category || ['.', '..'].includes(category)) {
+                throw new Error('S19 录像索引包含未确认或无效记录');
+            }
+            const target = join(output, unit ? 'units' : 'items', safeName(category), basename(row.path));
+            const sha = createHash('sha256').update(await readFile(target)).digest('hex');
+            if (sha !== row.sha256) throw new Error(`录像样本校验失败: ${target}`);
+            if (hashes.has(sha)) continue;
+            hashes.add(sha);
+            index.push({...row, path: target});
+        }
+    }
     await writeFile(join(output, 'index.jsonl'), index.map(row => JSON.stringify(row)).join('\n') + (index.length ? '\n' : ''), 'utf8');
     await writeFile(join(output, 'README.md'),
         `# 采集素材导出\n\n` +
         `来源：${input}\n\n` +
         `- 棋子裁图：${units} 张（新鲜身份）+ ${stale} 张（历史身份）+ ${unknown} 张（身份未知）\n` +
-        `- 装备裁图：${items} 张\n\n` +
+        `- 装备裁图：${items} 张\n` +
+        `- 另有 S19 已确认录像裁图 ${hashes.size} 张，见 s19-confirmed.jsonl\n\n` +
         `\`units/<championId>/\` 可作为棋子分类模型训练集；\`units/_stale/\` 和 \`units/_unknown/\` 需要人工复核。\n` +
         `更详细的信息见 \`index.jsonl\`。\n`, 'utf8');
     console.log(`导出完成: ${output}`);
