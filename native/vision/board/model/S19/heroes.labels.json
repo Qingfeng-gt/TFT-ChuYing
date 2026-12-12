@@ -1,0 +1,282 @@
+[
+  {
+    "id": 0,
+    "key": "DA_19_Ahri",
+    "name": "阿狸"
+  },
+  {
+    "id": 1,
+    "key": "DA_Alune19",
+    "name": "拉露恩"
+  },
+  {
+    "id": 2,
+    "key": "DA_Amumu19",
+    "name": "阿木木"
+  },
+  {
+    "id": 3,
+    "key": "DA_Annie19",
+    "name": "安妮"
+  },
+  {
+    "id": 4,
+    "key": "DA_Ashe19",
+    "name": "艾希"
+  },
+  {
+    "id": 5,
+    "key": "DA_Bard19",
+    "name": "巴德"
+  },
+  {
+    "id": 6,
+    "key": "DA_Braum19",
+    "name": "布隆"
+  },
+  {
+    "id": 7,
+    "key": "DA_Camille19",
+    "name": "卡蜜尔"
+  },
+  {
+    "id": 8,
+    "key": "DA_DrMundo19",
+    "name": "蒙多医生"
+  },
+  {
+    "id": 9,
+    "key": "DA_Draven19",
+    "name": "德莱文"
+  },
+  {
+    "id": 10,
+    "key": "DA_Ekko19",
+    "name": "艾克"
+  },
+  {
+    "id": 11,
+    "key": "DA_Elise19",
+    "name": "伊莉丝"
+  },
+  {
+    "id": 12,
+    "key": "DA_Ezreal19",
+    "name": "伊泽瑞尔"
+  },
+  {
+    "id": 13,
+    "key": "DA_Galio19",
+    "name": "加里奥"
+  },
+  {
+    "id": 14,
+    "key": "DA_Garen19",
+    "name": "盖伦"
+  },
+  {
+    "id": 15,
+    "key": "DA_Gnar19",
+    "name": "纳尔"
+  },
+  {
+    "id": 16,
+    "key": "DA_Gragas19",
+    "name": "古拉加斯"
+  },
+  {
+    "id": 17,
+    "key": "DA_Illaoi19",
+    "name": "俄洛伊"
+  },
+  {
+    "id": 18,
+    "key": "DA_Janna19",
+    "name": "迦娜"
+  },
+  {
+    "id": 19,
+    "key": "DA_Jax19",
+    "name": "贾克斯"
+  },
+  {
+    "id": 20,
+    "key": "DA_KSante19",
+    "name": "奎桑提"
+  },
+  {
+    "id": 21,
+    "key": "DA_Karthus19",
+    "name": "卡尔萨斯"
+  },
+  {
+    "id": 22,
+    "key": "DA_Kayn19",
+    "name": "凯隐"
+  },
+  {
+    "id": 23,
+    "key": "DA_Kennen19",
+    "name": "凯南"
+  },
+  {
+    "id": 24,
+    "key": "DA_Kobuko19",
+    "name": "可酷伯"
+  },
+  {
+    "id": 25,
+    "key": "DA_LeeSin19",
+    "name": "李青"
+  },
+  {
+    "id": 26,
+    "key": "DA_Leona19",
+    "name": "蕾欧娜"
+  },
+  {
+    "id": 27,
+    "key": "DA_Lillia19",
+    "name": "莉莉娅"
+  },
+  {
+    "id": 28,
+    "key": "DA_Locke19",
+    "name": "洛克"
+  },
+  {
+    "id": 29,
+    "key": "DA_Lucian19",
+    "name": "卢锡安"
+  },
+  {
+    "id": 30,
+    "key": "DA_Lulu19",
+    "name": "璐璐"
+  },
+  {
+    "id": 31,
+    "key": "DA_Lux19",
+    "name": "拉克丝"
+  },
+  {
+    "id": 32,
+    "key": "DA_Malzahar19",
+    "name": "玛尔扎哈"
+  },
+  {
+    "id": 33,
+    "key": "DA_Mel19",
+    "name": "梅尔"
+  },
+  {
+    "id": 34,
+    "key": "DA_Nasus19",
+    "name": "内瑟斯"
+  },
+  {
+    "id": 35,
+    "key": "DA_Neeko19",
+    "name": "妮蔻"
+  },
+  {
+    "id": 36,
+    "key": "DA_Olaf19",
+    "name": "奥拉夫"
+  },
+  {
+    "id": 37,
+    "key": "DA_Rell19",
+    "name": "芮尔"
+  },
+  {
+    "id": 38,
+    "key": "DA_Renekton19",
+    "name": "雷克顿"
+  },
+  {
+    "id": 39,
+    "key": "DA_Senna19",
+    "name": "赛娜"
+  },
+  {
+    "id": 40,
+    "key": "DA_Seraphine19_Indie",
+    "name": "萨勒芬妮"
+  },
+  {
+    "id": 41,
+    "key": "DA_Sett19",
+    "name": "瑟提"
+  },
+  {
+    "id": 42,
+    "key": "DA_Swain19",
+    "name": "斯维因"
+  },
+  {
+    "id": 43,
+    "key": "DA_Syndra19",
+    "name": "辛德拉"
+  },
+  {
+    "id": 44,
+    "key": "DA_Taric19",
+    "name": "塔里克"
+  },
+  {
+    "id": 45,
+    "key": "DA_Teemo19",
+    "name": "提莫"
+  },
+  {
+    "id": 46,
+    "key": "DA_Tristana19",
+    "name": "崔丝塔娜"
+  },
+  {
+    "id": 47,
+    "key": "DA_Varus19",
+    "name": "韦鲁斯"
+  },
+  {
+    "id": 48,
+    "key": "DA_Vi19",
+    "name": "蔚"
+  },
+  {
+    "id": 49,
+    "key": "DA_Viego19",
+    "name": "佛耶戈"
+  },
+  {
+    "id": 50,
+    "key": "DA_Wukong19",
+    "name": "孙悟空"
+  },
+  {
+    "id": 51,
+    "key": "DA_Xayah19",
+    "name": "霞"
+  },
+  {
+    "id": 52,
+    "key": "DA_Yuumi19",
+    "name": "悠米"
+  },
+  {
+    "id": 53,
+    "key": "DA_Zeri19",
+    "name": "泽丽"
+  },
+  {
+    "id": 54,
+    "key": "DA_Ziggs19",
+    "name": "吉格斯"
+  },
+  {
+    "id": 55,
+    "key": "DA_Zoe19",
+    "name": "佐伊"
+  }
+]
