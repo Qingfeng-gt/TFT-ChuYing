@@ -112,6 +112,14 @@ node scripts/dataset/export.mjs "D:\path\to\collected" "D:\path\to\export"
 
 如果自动标签不够用，可以打开侧边栏「数据标注」页人工确认 / 修正身份和星级，导出后再训练。见 [数据标注文档](LABELING.md)。
 
+要把英雄和装备拆成独立的训练 / 验证 / 测试目录：
+
+```powershell
+npm run data:split
+```
+
+输出到 `dataset-export/native-recognition/`，说明见 [原生识别数据集整理](NATIVE_DATASETS.md)。
+
 ## 训练检测模型时注意
 
 `yolo.detections` 是当前模型的预测，不是人工标注。直接把预测框写成 YOLO 标签会造成确认偏差，模型只会学习自己已经会的东西。推荐流程：

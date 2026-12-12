@@ -76,7 +76,7 @@
 - 每帧记录 1280×720 整帧、槽位裁图、装备图标和 `manifest.jsonl`；
 - 复用原版右键详情识别确认过的棋子身份 / 星级 / 装备作为弱标签；身份未知、YOLO 漏检和预测框无法落格的条目会单独写入 `hard-cases.jsonl`；
 - 默认使用已合并到 `native/vision/board` 的 `friendly_unit` YOLO 占位模型，也可以只用整帧和槽位裁图；
-- 采集数据可直接用 `npm run data:export` 整理成棋子 / 装备分类训练素材。详见 [数据采集文档](docs/DATA_COLLECTION.md)、[识别试验结论](docs/VISION_RESEARCH.md) 和 [被动识别替换右键识别路线](docs/PASSIVE_RECOGNITION_ROADMAP.md)。
+- 采集数据可直接用 `npm run data:export` 整理成棋子 / 装备分类训练素材。详见 [数据采集文档](docs/DATA_COLLECTION.md)、[原生识别数据集整理](docs/NATIVE_DATASETS.md)、[识别试验结论](docs/VISION_RESEARCH.md) 和 [被动识别替换右键识别路线](docs/PASSIVE_RECOGNITION_ROADMAP.md)。
 - 侧边栏「数据标注」页可以人工确认 / 修正裁图里的英雄身份和星级，导出为 `dataset-export/labeled/index.jsonl`，直接交给身份分类训练脚本。详见 [数据标注文档](docs/LABELING.md)。
 
 ### 开发者工具
