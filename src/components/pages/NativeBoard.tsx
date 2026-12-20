@@ -208,6 +208,7 @@ interface BoardProps {
 }
 
 export default function NativeBoard({result, onLocate, onLabels}: BoardProps) {
+    const readOnly = !!result.videoRecovery;
     const [editing, setEditing] = useState('');
     const [notice, setNotice] = useState('');
     const [selected, setSelected] = useState('');
@@ -230,9 +231,9 @@ export default function NativeBoard({result, onLocate, onLabels}: BoardProps) {
 
     const toggle = (slot: string) => setSelected(slot === selected ? '' : slot);
     const tile = ({slot, cell, name, occupied, gear, portrait, color, uncertain, label, forge}: Unit) => {
-        const title = forge ? `${slot} · ${name}` : occupied ? [slot, name, stars(cell), ...gear.map(itemName)].join(' · ') : slot + (label ? ' · 已标空格' : ' · 点击补录漏检');
+        const title = forge ? `${slot} · ${name}` : occupied ? [slot, name, stars(cell), ...gear.map(itemName)].join(' · ') : slot + (readOnly ? ' · 空格' : label ? ' · 已标空格' : ' · 点击补录漏检');
         return <Tile key={slot} $color={color} title={title} aria-label={title} aria-pressed={slot === selected}
-            onClick={() => occupied ? toggle(slot) : setEditing(slot)}>
+            disabled={readOnly && !occupied} onClick={() => occupied ? toggle(slot) : setEditing(slot)}>
             {label && <mark>✓</mark>}
             {forge ? <ForgeBadge>
                 <HardwareIcon/>{forge === 'UNKNOWN' ? '锻造器' : name.slice(0,2)}
@@ -246,7 +247,7 @@ export default function NativeBoard({result, onLocate, onLabels}: BoardProps) {
     };
 
     return <Arena>
-        {editing && <BoardReview slot={editing} result={result} close={() => setEditing('')} saved={reply => {
+        {!readOnly && editing && <BoardReview slot={editing} result={result} close={() => setEditing('')} saved={reply => {
             onLabels(reply.labels);
             setEditing('');
             setSelected('');
@@ -290,7 +291,7 @@ export default function NativeBoard({result, onLocate, onLabels}: BoardProps) {
                             `外观相似度 ${Math.round((focus.cell.forge?.similarity ?? 0)*100)}%`) : focus.label?.heroId ? '人工确认' : focus.consensus?.hero ? '三帧投票' : focus.hero ? `分类 ${(focus.hero.score * 100).toFixed(1)}%` : '未识别英雄'}</small></div>
                 </Card>
                 <Actions>
-                    <Locate onClick={() => setEditing(focus.slot)}>纠错</Locate>
+                    {!readOnly && <Locate onClick={() => setEditing(focus.slot)}>纠错</Locate>}
                     <Locate onClick={() => setSelected('')}>返回</Locate>
                     {focus.index >= 0 && <Locate onClick={() => onLocate(focus.index)}>查看检测框</Locate>}
                 </Actions>
@@ -311,7 +312,8 @@ export default function NativeBoard({result, onLocate, onLabels}: BoardProps) {
                         {unit.gear.map(item => <Gear key={item.position} item={item}/>)}</div>
                 </Card>)}
             </>}
-            <Note>点棋子可纠错，点暗格可补录。? 表示待核对，✓ 表示已标注。装备可能漏检。</Note>
+            <Note>{readOnly ? '录像增强为只读模式。点棋子可查看候选，? 表示待核对。'
+                : '点棋子可纠错，点暗格可补录。? 表示待核对，✓ 表示已标注。装备可能漏检。'}</Note>
 
         </aside>
     </Arena>;

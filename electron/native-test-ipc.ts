@@ -14,7 +14,7 @@ import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { NativeTestResult, ReviewRequest, ReviewReply } from '../src-backend/native-test/types';
+import type { NativeTestMode, NativeTestResult, ReviewRequest, ReviewReply } from '../src-backend/native-test/types';
 import { createTrainer } from './native-training';
 import { IpcChannel } from './protocol';
 
@@ -28,7 +28,9 @@ interface Pending {
 
 export function registerNativeTestIpc(getWindow: () => BrowserWindow | null) {
     const tempDir = join(app.getPath('temp'), 'tft-native-test');
-    const script = join(app.getAppPath(), 'native', 'vision', 'board', 'test_frame.py');
+    const boardDir = join(app.getAppPath(), 'native', 'vision', 'board');
+    const scriptFor = (mode: NativeTestMode) => join(boardDir, mode === 'video' ? 'video_frame.py' : 'test_frame.py');
+    let workerMode: NativeTestMode = 'default';
     let worker: ChildProcessWithoutNullStreams | null = null;
     let stdoutBuffer = '';
     let stderrTail = '';
@@ -70,12 +72,15 @@ export function registerNativeTestIpc(getWindow: () => BrowserWindow | null) {
         return trainer.handle(action);
     });
 
-    const ensureWorker = (): ChildProcessWithoutNullStreams => {
-        if (worker && worker.exitCode === null && !worker.killed) return worker;
+    const ensureWorker = (mode: NativeTestMode): ChildProcessWithoutNullStreams => {
+        if (worker && worker.exitCode === null && !worker.killed && workerMode === mode) return worker;
+        if (pending.size) throw new Error('请等待识别完成再切换模式');
+        killWorker();
+        workerMode = mode;
         const python = process.env.PYTHON || 'python';
-        const child = spawn(python, ['-X', 'utf8', '-B', script, '--serve'], {
+        const child = spawn(python, ['-X', 'utf8', '-B', scriptFor(mode), '--serve'], {
             cwd: app.getAppPath(),
-            env: trainer.environment(),
+            env: mode === 'video' ? process.env : trainer.environment(),
             windowsHide: true,
             stdio: ['pipe', 'pipe', 'pipe'],
         });
@@ -131,48 +136,51 @@ export function registerNativeTestIpc(getWindow: () => BrowserWindow | null) {
     };
 
     /** 选图 / 截图后提前拉起进程，用户点「运行识别」时模型已经加载好。 */
-    const warmWorker = () => {
+    const warmWorker = (mode: NativeTestMode) => {
+        if (app.isPackaged || worker) return;
         try {
-            ensureWorker();
+            ensureWorker(mode);
         } catch {
             // Python 不可用时留到运行阶段再报错
         }
     };
 
-    ipcMain.handle(IpcChannel.NATIVE_TEST_PICK, async (): Promise<{ path?: string; error?: string }> => {
+    ipcMain.handle(IpcChannel.NATIVE_TEST_PICK, async (_event, mode: NativeTestMode = 'default'): Promise<{ path?: string; error?: string }> => {
         try {
             const window = getWindow();
             const defaultPath = join(app.getAppPath(), 'native', 'vision', 'board', 'eval', 'images');
             const options: OpenDialogOptions = {
-                title: '选择一张 TFT 截图',
+                title: mode === 'video' ? '选择 TFT 截图或本地录像' : '选择一张 TFT 截图',
                 defaultPath: existsSync(defaultPath) ? defaultPath : app.getPath('pictures'),
                 properties: ['openFile'],
-                filters: [{name: '截图', extensions: ['png', 'jpg', 'jpeg', 'bmp']}],
+                filters: mode === 'video'
+                    ? [{name: '截图或录像', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'mp4', 'mov', 'mkv', 'webm']}]
+                    : [{name: '截图', extensions: ['png', 'jpg', 'jpeg', 'bmp']}],
             };
             const reply = window
                 ? await dialog.showOpenDialog(window, options)
                 : await dialog.showOpenDialog(options);
             if (reply.canceled || !reply.filePaths[0]) return {};
-            warmWorker();
+            warmWorker(mode);
             return {path: reply.filePaths[0]};
         } catch (error) {
             return {error: error instanceof Error ? error.message : String(error)};
         }
     });
 
-    ipcMain.handle(IpcChannel.NATIVE_TEST_CAPTURE, async (): Promise<{ path?: string; error?: string }> => {
+    ipcMain.handle(IpcChannel.NATIVE_TEST_CAPTURE, async (_event, mode: NativeTestMode = 'default'): Promise<{ path?: string; error?: string }> => {
         try {
             const module = await import('../src-backend/utils/TftWindowCapture.ts');
             const result = await module.tftWindowCapture.capture(tempDir);
-            warmWorker();
+            warmWorker(mode);
             return {path: result.filePath};
         } catch (error) {
             return {error: error instanceof Error ? error.message : String(error)};
         }
     });
 
-    const requestWorker = (payload: Record<string, unknown>) => {
-        const child = ensureWorker();
+    const requestWorker = (payload: Record<string, unknown>, mode: NativeTestMode) => {
+        const child = ensureWorker(mode);
         const id = ++sequence;
 
         return new Promise<unknown>((resolve, reject) => {
@@ -194,17 +202,22 @@ export function registerNativeTestIpc(getWindow: () => BrowserWindow | null) {
 
     ipcMain.handle(IpcChannel.NATIVE_TEST_REVIEW, async (_event, review: ReviewRequest): Promise<ReviewReply> => {
         if (app.isPackaged || !worker || !review) throw new Error('请先重新识别截图');
-        return await requestWorker({review}) as ReviewReply;
+        if (workerMode === 'video') throw new Error('录像增强只读，不能写入纠错库');
+        return await requestWorker({review}, workerMode) as ReviewReply;
     });
 
-    ipcMain.handle(IpcChannel.NATIVE_TEST_RUN, async (_event, imagePath: string): Promise<NativeTestResult> => {
+    ipcMain.handle(IpcChannel.NATIVE_TEST_RUN, async (
+        _event, imagePath: string, mode: NativeTestMode = 'default', seconds?: number,
+    ): Promise<NativeTestResult> => {
         if (typeof imagePath !== 'string' || !existsSync(imagePath)) throw new Error('请选择有效的截图');
-        if (app.isPackaged || !existsSync(script)) {
-            throw new Error('原生识别测试页仅在开发版可用（需要 Python 和 native/vision/board/test_frame.py）');
+        if (mode !== 'default' && mode !== 'video') throw new Error('未知的识别模式');
+        if (seconds !== undefined && (!Number.isFinite(seconds) || seconds < 0)) throw new Error('录像秒数无效');
+        if (app.isPackaged || !existsSync(scriptFor(mode))) {
+            throw new Error(`原生识别测试页仅在开发版可用，需要 Python 和 ${scriptFor(mode)}`);
         }
         await mkdir(tempDir, {recursive: true});
         const output = join(tempDir, `${Date.now()}-annotated.jpg`);
-        const result = await requestWorker({imagePath, out: output, topk: 5}) as NativeTestResult;
+        const result = await requestWorker({imagePath, out: output, topk: 5, seconds}, mode) as NativeTestResult;
 
         const annotatedPath = result.annotated;
         result.annotatedPath = annotatedPath;
@@ -218,7 +231,7 @@ export function registerNativeTestIpc(getWindow: () => BrowserWindow | null) {
     });
 
     return {
-        get available() { return !app.isPackaged && existsSync(script); },
+        get available() { return !app.isPackaged && existsSync(scriptFor('default')); },
         close: () => { trainer.close(); killWorker(); },
     };
 }

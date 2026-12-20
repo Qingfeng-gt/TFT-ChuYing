@@ -22,7 +22,14 @@ interface ForgeCandidate {
     status: 'candidate';
 }
 
+export type NativeTestMode = 'default' | 'video';
+
 export interface NativeTestDetection {
+    originalSlot?: string;
+    temporalViews?: Array<{offset: number; predictions: NativeTestPrediction[]}>;
+    videoAgreement?: boolean;
+    videoConflict?: string;
+    videoViews?: Array<{box: number[]; predictions: NativeTestPrediction[]}>;
     forge?: ForgeCandidate;
     source?: string;
     uncertain?: boolean;
@@ -133,6 +140,17 @@ export type ReviewReply = {
 };
 
 export interface NativeTestResult {
+    videoRecovery?: {
+        phase: string | null;
+        anchors: number;
+        added: number;
+        confirmed: number;
+        seconds?: number;
+        temporalAdded?: number;
+        temporalConfirmed?: number;
+        skipped?: 'phase' | 'size' | 'error' | 'noGrid';
+    };
+    recoveryError?: string | null;
     frame: string;
     labels: Record<string, ReviewLabel>;
     image: string;
@@ -189,7 +207,7 @@ export interface TrainingState {
 export interface NativeTestApi {
     training(action: TrainingAction): Promise<TrainingState>;
     review(request: ReviewRequest): Promise<ReviewReply>;
-    pickImage(): Promise<{ path?: string; error?: string }>;
-    capture(): Promise<{ path?: string; error?: string }>;
-    run(imagePath: string): Promise<NativeTestResult>;
+    pickImage(mode?: NativeTestMode): Promise<{ path?: string; error?: string }>;
+    capture(mode?: NativeTestMode): Promise<{ path?: string; error?: string }>;
+    run(imagePath: string, mode?: NativeTestMode, seconds?: number): Promise<NativeTestResult>;
 }

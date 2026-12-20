@@ -48,9 +48,9 @@ contextBridge.exposeInMainWorld('dataCollection', dataCollectionApi);
 const nativeTestApi: NativeTestApi = {
     training: action => ipcRenderer.invoke(IpcChannel.NATIVE_TEST_TRAINING, action),
     review: request => ipcRenderer.invoke(IpcChannel.NATIVE_TEST_REVIEW, request),
-    pickImage: () => ipcRenderer.invoke(IpcChannel.NATIVE_TEST_PICK),
-    capture: () => ipcRenderer.invoke(IpcChannel.NATIVE_TEST_CAPTURE),
-    run: imagePath => ipcRenderer.invoke(IpcChannel.NATIVE_TEST_RUN, imagePath),
+    pickImage: mode => ipcRenderer.invoke(IpcChannel.NATIVE_TEST_PICK, mode),
+    capture: mode => ipcRenderer.invoke(IpcChannel.NATIVE_TEST_CAPTURE, mode),
+    run: (imagePath, mode, seconds) => ipcRenderer.invoke(IpcChannel.NATIVE_TEST_RUN, imagePath, mode, seconds),
 };
 
 contextBridge.exposeInMainWorld('nativeTest', nativeTestApi);

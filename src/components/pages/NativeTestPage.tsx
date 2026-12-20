@@ -12,7 +12,7 @@ import {LinearProgress} from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import {hextechButtonGhost, hextechButtonGold, hextechPanel, hextechPanelSeeThrough} from '../../styles/hextech';
 import type {
-    NativeField, NativeTestFullState, NativeTestResult,
+    NativeField, NativeTestFullState, NativeTestMode, NativeTestResult,
 } from '../../../src-backend/native-test/types';
 
 type Tab = 'overview' | 'shop' | 'heroes' | 'equipment' | 'traits';
@@ -77,6 +77,22 @@ const Button = styled.button<{$variant?: 'gold'}>`
   white-space: nowrap;
 
   svg { font-size: 1rem; }
+`;
+
+const TimeField = styled.label`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  color: #afbed0;
+  input {
+    width: 80px;
+    padding: 6px;
+    color: #f0e6d2;
+    border: 1px solid #46627b;
+    border-radius: 4px;
+    background: #0c1726;
+  }
 `;
 
 const Welcome = styled.section`
@@ -437,7 +453,19 @@ function duration(value: unknown) {
     return typeof value === 'number' && Number.isFinite(value) ? `${Math.round(value)} ms` : '—';
 }
 
+const isRecording = (path: string) => /\.(mp4|mov|mkv|webm)$/i.test(path);
+
+const videoSkipped = {
+    phase: '当前阶段不适合补识别，请选准备阶段的截图',
+    size: '请使用 16∶9 的完整截图，画面高度至少 360 像素',
+    error: '原生识别出错，已暂停自动确认',
+    noGrid: '未找到可定位的血条，且未能确认准备阶段',
+};
+
 export default function NativeTestPage() {
+    const [mode, setMode] = useState<NativeTestMode>('default');
+    const video = mode === 'video';
+    const [seconds, setSeconds] = useState('0');
     const [training,setTraining] = useState(false);
     const [imagePath, setImagePath] = useState('');
     const [result, setResult] = useState<NativeTestResult | null>(null);
@@ -454,7 +482,7 @@ export default function NativeTestPage() {
     const hud = full ?? {};
     const filename = imagePath.split(/[\\/]/).pop();
 
-    const run = async (source: 'pick' | 'capture' | 'burst' | 'retry') => {
+    const run = async (source: 'pick' | 'capture' | 'burst' | 'retry', runMode = mode) => {
         if (busy) return;
         setBusy(source === 'pick' ? '选择截图' : source === 'capture' || source === 'burst' ? '正在截取 TFT 窗口' : '正在识别');
         setError('');
@@ -470,7 +498,7 @@ export default function NativeTestPage() {
                 }
             }
             if (source !== 'retry') {
-                const reply = await (source === 'pick' ? window.nativeTest.pickImage() : window.nativeTest.capture());
+                const reply = await (source === 'pick' ? window.nativeTest.pickImage(runMode) : window.nativeTest.capture(runMode));
                 if (reply.error) throw new Error(reply.error);
                 if (!reply.path) return;
                 path = reply.path;
@@ -486,7 +514,12 @@ export default function NativeTestPage() {
                 history.push(await window.nativeTest.run(shot));
             }
             setBusy(burst.length ? '正在识别第 3 / 3 帧' : '正在识别');
-            const latest = await window.nativeTest.run(path);
+            const seek = runMode === 'video' && isRecording(path);
+            if (seek && (!seconds.trim() || !Number.isFinite(Number(seconds)) || Number(seconds) < 0)) {
+                throw new Error('请填写非负的录像秒数');
+            }
+            if (seek) setBusy(`正在识别第 ${seconds} 秒及相邻帧`);
+            const latest = await window.nativeTest.run(path, runMode, seek ? Number(seconds) : undefined);
             setResult(history.length ? voteOnFrames(history, latest) : latest);
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : String(reason));
@@ -496,9 +529,18 @@ export default function NativeTestPage() {
     };
 
     const actions = <Actions>
-        <Button $variant="gold" disabled={!!busy} onClick={() => void run('pick')}><ImageSearchIcon/>选择截图</Button>
+        {video && <TimeField>录像秒数
+            <input type="number" min="0" step="any" disabled={!!busy} value={seconds}
+                onChange={event => setSeconds(event.target.value)}
+                onKeyDown={event => {
+                    if (event.key === 'Enter' && isRecording(imagePath)) void run('retry');
+                }}/>
+        </TimeField>}
+        <Button $variant="gold" disabled={!!busy} onClick={() => void run('pick')}>
+            <ImageSearchIcon/>{video ? '选择截图或录像' : '选择截图'}
+        </Button>
         <Button disabled={!!busy} onClick={() => void run('capture')}><PhotoCameraIcon/>截取 TFT 窗口</Button>
-        <Button disabled={!!busy} title="连续截取三帧，补充同一格的低置信结果" onClick={() => void run('burst')}>三帧识别</Button>
+        {!video && <Button disabled={!!busy} title="连续截取三帧，补充同一格的低置信结果" onClick={() => void run('burst')}>三帧识别</Button>}
         {imagePath && <Button disabled={!!busy} onClick={() => void run('retry')}><RefreshIcon/>重新识别</Button>}
     </Actions>;
 
@@ -526,7 +568,18 @@ export default function NativeTestPage() {
                 <h1><ScienceIcon/>原生识别测试</h1>
                 <Spacer/>
                 {result && actions}
-                <Button disabled={!!busy} onClick={() => setTraining(true)}>重新训练</Button>
+                <Button disabled={!!busy} aria-pressed={video} $variant={video ? 'gold' : undefined}
+                    title="使用独立的 94 类候选模型，适用于准备阶段的录像截图，不写入纠错库"
+                    onClick={() => {
+                        const next = video ? 'default' : 'video';
+                        setMode(next);
+                        if (next === 'default' && isRecording(imagePath)) {
+                            setImagePath('');
+                            setResult(null);
+                            setError('');
+                        } else if (imagePath) void run('retry', next);
+                    }}>S19 录像增强{video && ' · 已开'}</Button>
+                {!video && <Button disabled={!!busy} onClick={() => setTraining(true)}>重新训练</Button>}
             </Header>
 
             {training && <ReviewTraining close={() => setTraining(false)} switched={() => {
@@ -549,9 +602,17 @@ export default function NativeTestPage() {
                 <p title={imagePath}>{filename || '选图或截取游戏窗口后自动识别，查看棋盘、英雄和对局数据。'}</p>
                 {busy ? <LinearProgress sx={{width: '80%'}}/> : <>
                     {actions}
-                    <Hint>支持 PNG、JPG、JPEG、BMP</Hint>
+                    <Hint>{video ? '准备阶段 · 截图或指定秒数的本地录像 · 94 类模型 · 只读' : '支持 PNG、JPG、JPEG、BMP'}</Hint>
                 </>}
             </Welcome>}
+            {result?.videoRecovery && <Hint role="status">
+                录像增强 · 94 类 · 只读 · {result.videoRecovery.seconds != null && `${result.videoRecovery.seconds} 秒 · `}{result.videoRecovery.skipped
+                    ? videoSkipped[result.videoRecovery.skipped]
+                    : `血条定位 ${result.videoRecovery.anchors} 格 · 新增候选 ${result.videoRecovery.added} 格 · 复核通过 ${result.videoRecovery.confirmed} 格`}
+                {result.videoRecovery.temporalAdded != null &&
+                    ` · 邻帧补位 ${result.videoRecovery.temporalAdded} 格 · 邻帧确认 ${result.videoRecovery.temporalConfirmed} 格`}
+            </Hint>}
+            {result?.recoveryError && <ErrorText role="alert">补识别不可用：{result.recoveryError}</ErrorText>}
             {result?.fullStateError && <ErrorText role="alert">HUD 识别不可用：{result.fullStateError}</ErrorText>}
 
             {result && <>
@@ -695,7 +756,12 @@ export default function NativeTestPage() {
                                     {result.detections.map((detection, index) => selected === null || selected === index ? (
                                         <ListItem key={`${detection.slot ?? 'unmapped'}-${index}`}>
                                             <PreviewMeta>
-                                                <strong>{detection.slot ?? '未落格'} · {detection.forge?.name ?? (detection.source === 'healthBar' ? '血条补位' : `检测 ${detection.score.toFixed(2)}`)}{detection.uncertain && ' · 待核对'}</strong>
+                                                <strong>{detection.slot ?? '未落格'} · {detection.forge?.name ?? (detection.source === 'videoTemporal' ? '邻帧补位'
+                                                    : detection.temporalViews ? '邻帧复核通过'
+                                                    : detection.originalSlot ? `从 ${detection.originalSlot} 校正`
+                                                    : detection.source === 'videoBar' ? '录像补位'
+                                                    : detection.videoAgreement ? '血条复核通过'
+                                                    : detection.source === 'healthBar' ? '血条补位' : `检测 ${detection.score.toFixed(2)}`)}{detection.uncertain && ' · 待核对'}</strong>
                                                 <Spacer/>
                                                 {result.annotated && selected === null && <Button onClick={() => {
                                                     setSelected(index);
